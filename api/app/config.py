@@ -14,6 +14,18 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://campus:campus_dev_pw@localhost:5432/campus_intelligence"
     cors_origins: str = "http://localhost:3000"
 
+    # AI gateway (PRD 13). The mock provider works offline and costs nothing.
+    ai_provider: str = "mock"
+    ai_api_key: str = ""
+    ai_base_url: str = ""
+    ai_model: str = "mock-campus-1"
+    ai_timeout_seconds: float = 20.0
+    ai_retries: int = 1
+    ai_max_document_chars: int = 20000
+    ai_daily_limit_paise: int = 5000
+    ai_input_price_micros_per_1k: int = 0
+    ai_output_price_micros_per_1k: int = 0
+
 
 settings = Settings()
 
