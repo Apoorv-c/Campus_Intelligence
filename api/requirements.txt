@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+pydantic-settings
+psycopg[binary]
+argon2-cffi
+python-multipart
+pytest
+httpx
