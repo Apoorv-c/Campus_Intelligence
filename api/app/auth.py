@@ -17,7 +17,7 @@ from .config import settings
 from .db import app_connection, write_audit
 from .errors import AppError
 from .permissions import has_permission, matrix, permissions_for
-from .security import dummy_verify, hash_token, new_session_token, verify_password
+from .security import dummy_verify, hash_password, hash_token, new_session_token, verify_password
 
 router = APIRouter()
 
@@ -278,3 +278,50 @@ def me(user: CurrentUser = Depends(get_current_user)) -> dict:
 @router.get("/roles")
 def list_roles(user: CurrentUser = Depends(require_permission("admin.roles"))) -> dict:
     return {"roles": matrix()}
+
+
+class AcceptInviteBody(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+    password: str = Field(min_length=10, max_length=200)
+
+
+@router.post("/auth/accept-invite")
+def accept_invite(body: AcceptInviteBody, request: Request) -> dict:
+    """Set the first password from an invite token. The token works once."""
+    token_hash = hash_token(body.token.strip())
+    now = datetime.now(timezone.utc)
+    with app_connection() as conn:
+        row = conn.execute("SELECT * FROM auth_find_invite(%s)", (token_hash,)).fetchone()
+    if (
+        row is None
+        or not row["is_active"]
+        or row["invite_accepted_at"] is not None
+        or row["invite_expires_at"] is None
+        or row["invite_expires_at"] <= now
+    ):
+        raise AppError(400, "INVALID_INVITE", "This invite link is not valid or has expired.")
+
+    with app_connection(row["organization_id"]) as conn:
+        conn.execute(
+            """
+            UPDATE app_user
+            SET password_hash = %s, invite_token_hash = NULL, invite_expires_at = NULL,
+                invite_accepted_at = %s, failed_login_count = 0, failed_login_at = NULL,
+                locked_until = NULL, version = version + 1
+            WHERE id = %s
+            """,
+            (hash_password(body.password), now, row["id"]),
+        )
+        write_audit(
+            conn,
+            organization_id=row["organization_id"],
+            actor_user_id=row["id"],
+            actor_role=row["role_code"],
+            action="auth.invite_accepted",
+            entity_type="user",
+            entity_id=row["id"],
+            summary="Set the first password from the invite",
+            request_id=getattr(request.state, "request_id", None),
+            ip=_client_ip(request),
+        )
+    return {"email": str(row["email"]), "message": "Your password is set. You can sign in."}
