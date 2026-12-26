@@ -8,6 +8,12 @@ import { roleName } from "../../../lib/roles";
 
 const CARDS = [
   {
+    href: "/ai",
+    title: "AI helpers",
+    text: "Document Reader, Notice Writer and Reply Sorter. They suggest only, and you can type the values by hand.",
+    permission: "ai.use",
+  },
+  {
     href: "/admin/users",
     title: "Users",
     text: "Invite staff, set the role and the end date. An administrator cannot change their own role.",
