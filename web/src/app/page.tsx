@@ -98,11 +98,18 @@ export default function Home() {
         )}
       </section>
 
-      <footer className="text-xs text-slate-500">
-        Checkpoint 0 — Project setup. API docs at{" "}
-        <a className="underline" href={`${API_URL}/docs`}>
-          {API_URL}/docs
-        </a>
+      <footer className="space-y-1 text-xs text-slate-500">
+        <p>
+          <a className="font-medium text-slate-700 underline" href="/login">
+            Sign in to the admin screens
+          </a>
+        </p>
+        <p>
+          API docs at{" "}
+          <a className="underline" href={`${API_URL}/docs`}>
+            {API_URL}/docs
+          </a>
+        </p>
       </footer>
     </main>
   );
