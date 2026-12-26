@@ -77,7 +77,7 @@ All demo users use the password `Campus@123`. The organization is Malwa Institut
 | Guardian | sanjay.verma@mit.edu.in |
 | System Administrator | admin@mit.edu.in |
 
-## API endpoints (Foundation)
+## API endpoints
 
 | Method | Path | Who | What |
 | --- | --- | --- | --- |
@@ -85,9 +85,31 @@ All demo users use the password `Campus@123`. The organization is Malwa Institut
 | POST | `/api/v1/auth/login` | anyone | Email and password login; sets the `ci_session` cookie for 10 hours |
 | POST | `/api/v1/auth/logout` | signed-in user | Ends the session and clears the cookie |
 | GET | `/api/v1/auth/me` | signed-in user | Current user, organization and permission list |
+| POST | `/api/v1/auth/accept-invite` | invited user | Set the first password from an invite token (works once) |
 | GET | `/api/v1/roles` | System Administrator | The 13 roles and their permissions |
+| GET, POST | `/api/v1/users` | System Administrator | List users (filter by role, status, search) or invite a user |
+| GET, PATCH | `/api/v1/users/{id}` | System Administrator | One user, or change name, role, dates, active flag (needs `If-Match`) |
+| GET | `/api/v1/masters/{kind}` | roles with `masters.read` | List a master kind: programmes, intakes, sections, rooms, teachers, courses, fee-structures |
+| POST | `/api/v1/masters/{kind}` | System Administrator | Add one record |
+| GET, PATCH | `/api/v1/masters/{kind}/{id}` | read / write | One record; change needs `If-Match` |
+| POST | `/api/v1/masters/{kind}/import` | System Administrator | Add many records from CSV; one bad row stops the whole file |
+| GET | `/api/v1/audit` | System Administrator | Audit history, newest first (screen CI-S8) |
 
 Errors always have the shape `{"error": {"code", "message", "fields", "request_id"}}`. The same request id is in the `X-Request-Id` header.
+
+## Screens (web)
+
+| Path | Screen |
+| --- | --- |
+| `/` | Setup status: API and database check |
+| `/login` | Sign in |
+| `/accept-invite?token=...` | Set a password from an invite link |
+| `/dashboard` | Home with the screens your role can open |
+| `/admin/users` | Users: invite, role, end date, active flag |
+| `/admin/masters` | Programmes, intakes, sections, rooms, teachers, courses, fee structures (form or CSV) |
+| `/admin/audit` | Audit history: who did what and when |
+
+The web server passes `/api/...` to the API on port 8000, so the session cookie works from the browser.
 
 ## Folders
 
@@ -105,9 +127,18 @@ api/            FastAPI app
   app/paging.py      cursor paging and filter check
   app/versioning.py  If-Match and 409 STALE_VERSION
   app/middleware.py  X-Request-Id
+  app/users.py       user admin: list, invite, change role and end date
+  app/masters.py     programmes, intakes, sections, rooms, teachers, courses, fee structures, CSV import
+  app/audit.py       audit history endpoint (CI-S8)
   tests/             pytest tests
-db/migrations/  SQL migrations (0001 baseline, 0002 foundation)
+db/migrations/  SQL migrations (0001 baseline, 0002 foundation, 0003 masters)
 web/            Next.js app
+  src/lib/api.ts         fetch helper with one error type
+  src/lib/masters.ts     form and table layout for the seven master kinds
+  src/lib/roles.ts       role names and rupee format
+  src/app/login          sign in
+  src/app/accept-invite  set password from an invite
+  src/app/(app)/admin    users, masters and audit history screens
 docs/decisions/ Decision notes (PRD Section 19)
 CHECKPOINTS.md  Build plan and day estimate
 ```
@@ -120,7 +151,7 @@ docker compose stop                  # stop database
 docker compose down                  # stop and remove container (data stays in the volume)
 docker compose down -v               # also delete data
 cd api && .venv/Scripts/python -m app.migrate   # apply new migrations
-cd api && .venv/Scripts/python -m app.seed      # create demo organization and role users (safe to run again)
+cd api && .venv/Scripts/python -m app.seed      # create demo organization, role users and masters (safe to run again)
 cd api && .venv/Scripts/python -m pytest        # API tests
 ```
 
@@ -128,7 +159,7 @@ cd api && .venv/Scripts/python -m pytest        # API tests
 
 - [x] Checkpoint 0 — Project setup
 - [x] Checkpoint 1 — Foundation: auth, roles, tenant, audit
-- [ ] Checkpoint 2 — Admin and masters
+- [x] Checkpoint 2 — Admin and masters
 - [ ] Checkpoint 3 — AI gateway and helpers
 - [ ] Checkpoint 4 — Admissions Desk
 - [ ] Checkpoint 5 — Campus Finance
