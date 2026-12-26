@@ -51,6 +51,7 @@ def org():
 
     ids = [data["a"]["id"], data["b"]["id"]]
     with owner_conn() as conn:
+        conn.execute("DELETE FROM ai_call WHERE organization_id = ANY(%s)", (ids,))
         for table in ("fee_structure", "course", "teacher", "room", "section", "intake", "programme"):
             conn.execute(f"DELETE FROM {table} WHERE organization_id = ANY(%s)", (ids,))
         conn.execute("ALTER TABLE audit_event DISABLE TRIGGER audit_event_no_change")
