@@ -94,6 +94,10 @@ All demo users use the password `Campus@123`. The organization is Malwa Institut
 | GET, PATCH | `/api/v1/masters/{kind}/{id}` | read / write | One record; change needs `If-Match` |
 | POST | `/api/v1/masters/{kind}/import` | System Administrator | Add many records from CSV; one bad row stops the whole file |
 | GET | `/api/v1/audit` | System Administrator | Audit history, newest first (screen CI-S8) |
+| GET | `/api/v1/ai/prompts`, `/api/v1/ai/usage` | roles with `ai.use` | Prompt names and versions; today's AI cost and limit |
+| POST | `/api/v1/ai/document-reader` | roles with `ai.use` | Suggest application fields from document text (suggestion only) |
+| POST | `/api/v1/ai/notice-writer` | roles with `ai.use` | Draft a notice from facts (draft only) |
+| POST | `/api/v1/ai/reply-sorter` | roles with `ai.use` | Sort a student or guardian message (suggestion only) |
 
 Errors always have the shape `{"error": {"code", "message", "fields", "request_id"}}`. The same request id is in the `X-Request-Id` header.
 
@@ -105,6 +109,7 @@ Errors always have the shape `{"error": {"code", "message", "fields", "request_i
 | `/login` | Sign in |
 | `/accept-invite?token=...` | Set a password from an invite link |
 | `/dashboard` | Home with the screens your role can open |
+| `/ai` | AI helpers: Document Reader, Notice Writer, Reply Sorter |
 | `/admin/users` | Users: invite, role, end date, active flag |
 | `/admin/masters` | Programmes, intakes, sections, rooms, teachers, courses, fee structures (form or CSV) |
 | `/admin/audit` | Audit history: who did what and when |
@@ -130,8 +135,10 @@ api/            FastAPI app
   app/users.py       user admin: list, invite, change role and end date
   app/masters.py     programmes, intakes, sections, rooms, teachers, courses, fee structures, CSV import
   app/audit.py       audit history endpoint (CI-S8)
+  app/ai/            AI gateway: prompts loader, providers, gateway, routes
+  app/prompts/       prompt files with version and JSON schema
   tests/             pytest tests
-db/migrations/  SQL migrations (0001 baseline, 0002 foundation, 0003 masters)
+db/migrations/  SQL migrations (0001 baseline, 0002 foundation, 0003 masters, 0004 ai)
 web/            Next.js app
   src/lib/api.ts         fetch helper with one error type
   src/lib/masters.ts     form and table layout for the seven master kinds
@@ -155,12 +162,29 @@ cd api && .venv/Scripts/python -m app.seed      # create demo organization, role
 cd api && .venv/Scripts/python -m pytest        # API tests
 ```
 
+## AI settings (`.env`)
+
+The AI gateway uses a built-in mock provider by default. It needs no key, no network and no money.
+The demo and the tests run with it.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `AI_PROVIDER` | `mock` | `mock`, or `openai_compatible` for a chat-completions endpoint |
+| `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` | empty | Key, base URL and model for `openai_compatible` (for example BytePlus ModelArk) |
+| `AI_TIMEOUT_SECONDS` | `20` | Time limit for one provider call |
+| `AI_RETRIES` | `1` | Retries after a bad reply or a timeout |
+| `AI_DAILY_LIMIT_PAISE` | `5000` | Daily AI cost limit for one organization (₹50) |
+| `AI_INPUT_PRICE_MICROS_PER_1K`, `AI_OUTPUT_PRICE_MICROS_PER_1K` | `0` | Token prices in micro-rupees to work out cost; set them for a paid provider |
+
+If the provider fails or the answer fails the schema check, the API returns 503 and the screen tells the officer
+to type the values by hand.
+
 ## Status
 
 - [x] Checkpoint 0 — Project setup
 - [x] Checkpoint 1 — Foundation: auth, roles, tenant, audit
 - [x] Checkpoint 2 — Admin and masters
-- [ ] Checkpoint 3 — AI gateway and helpers
+- [x] Checkpoint 3 — AI gateway and helpers
 - [ ] Checkpoint 4 — Admissions Desk
 - [ ] Checkpoint 5 — Campus Finance
 - [ ] Checkpoint 6 — Faculty Intelligence
