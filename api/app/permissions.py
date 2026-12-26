@@ -49,12 +49,14 @@ PERMISSIONS: dict[str, set[str]] = {
         "finance.import",
         "finance.allocate",
         "finance.receipt",
+        "masters.read",
         "reports.read",
     },
     "finance_head": {
         "finance.read",
         "finance.approve_refund",
         "finance.approve_waiver",
+        "masters.read",
         "reports.read",
     },
     "timetable_coordinator": {
@@ -96,6 +98,8 @@ PERMISSIONS: dict[str, set[str]] = {
         "admin.organization",
         "admin.roles",
         "audit.read",
+        "masters.read",
+        "masters.write",
     },
     "applicant": {
         "public.apply",
