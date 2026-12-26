@@ -1,11 +1,14 @@
-"""Create the demo organization and one user for each role.
+"""Create the demo organization, one user for each role and the master data.
 
 Usage (from api/, with the virtual environment active):
     python -m app.seed
 
 The seed uses the PRD case study only: Malwa Institute of Technology and Skills.
-All demo users share one password, printed at the end.
+All demo users share one password, printed at the end. Safe to run again.
 """
+
+import json
+from datetime import date
 
 from .db import connection
 from .security import hash_password
@@ -27,6 +30,123 @@ USERS = [
     ("Sanjay Kumar Verma", "sanjay.verma@mit.edu.in", "guardian"),
     ("System Administrator", "admin@mit.edu.in", "system_administrator"),
 ]
+
+PROGRAMMES = [
+    ("BCA", "Bachelor of Computer Applications", "Undergraduate", 3),
+    ("BBA", "Bachelor of Business Administration", "Undergraduate", 3),
+]
+
+# PRD fee example: ₹57,200 = ₹28,600 + ₹14,300 + ₹14,300 (in paise).
+BCA_INSTALMENTS = [
+    {"sequence": 1, "label": "First instalment", "amount_paise": 2860000, "due_after_days": 0},
+    {"sequence": 2, "label": "Second instalment", "amount_paise": 1430000, "due_after_days": 90},
+    {"sequence": 3, "label": "Third instalment", "amount_paise": 1430000, "due_after_days": 180},
+]
+
+ROOMS = [
+    ("R-101", "Classroom 101", 40, "classroom"),
+    ("R-102", "Classroom 102", 40, "classroom"),
+    ("LAB-1", "Computer Lab 1", 30, "lab"),
+    ("SEM-1", "Seminar Hall", 80, "seminar"),
+]
+
+TEACHERS = [
+    ("T001", "Dr. Neha Kulkarni", "neha.kulkarni@mit.edu.in", "Computer Applications", 18),
+    ("T002", "Dr. Meera Iyer", "meera.iyer@mit.edu.in", "Management Studies", 18),
+    ("T003", "Rajesh Malviya", "rajesh.malviya@mit.edu.in", "Computer Applications", 16),
+]
+
+COURSES = {
+    "BCA": [
+        ("BCA-101", "Programming in C", 1, 4),
+        ("BCA-102", "Mathematics for Computing", 1, 3),
+        ("BCA-103", "Communication Skills", 1, 2),
+    ],
+    "BBA": [
+        ("BBA-101", "Principles of Management", 1, 4),
+        ("BBA-102", "Business Economics", 1, 3),
+    ],
+}
+
+
+def _seed_masters(conn, org_id) -> int:
+    created = 0
+
+    def insert(sql: str, args: tuple) -> int:
+        nonlocal created
+        created += conn.execute(sql, args).rowcount
+
+    programmes: dict[str, object] = {}
+    for code, name, level, years in PROGRAMMES:
+        insert(
+            "INSERT INTO programme (organization_id, code, name, level, duration_years) "
+            "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (organization_id, code) DO NOTHING",
+            (org_id, code, name, level, years),
+        )
+        row = conn.execute("SELECT id FROM programme WHERE code = %s", (code,)).fetchone()
+        programmes[code] = row["id"]
+
+    intakes: dict[str, object] = {}
+    for code, programme_id in programmes.items():
+        insert(
+            "INSERT INTO intake (organization_id, programme_id, name, academic_year, "
+            "starts_on, ends_on, capacity) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (programme_id, name) DO NOTHING",
+            (org_id, programme_id, "2026-27 Odd Semester", "2026-27", date(2026, 7, 1), date(2026, 12, 20), 60),
+        )
+        row = conn.execute(
+            "SELECT id FROM intake WHERE programme_id = %s AND name = %s",
+            (programme_id, "2026-27 Odd Semester"),
+        ).fetchone()
+        intakes[code] = row["id"]
+
+    for intake_id in intakes.values():
+        for section_name in ("A", "B"):
+            insert(
+                "INSERT INTO section (organization_id, intake_id, name, capacity) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT (intake_id, name) DO NOTHING",
+                (org_id, intake_id, section_name, 30),
+            )
+
+    for code, name, capacity, kind in ROOMS:
+        insert(
+            "INSERT INTO room (organization_id, code, name, capacity, kind) "
+            "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (organization_id, code) DO NOTHING",
+            (org_id, code, name, capacity, kind),
+        )
+
+    for employee_code, full_name, email, department, limit in TEACHERS:
+        user_row = conn.execute("SELECT id FROM app_user WHERE email = %s", (email,)).fetchone()
+        insert(
+            "INSERT INTO teacher (organization_id, employee_code, full_name, email, user_id, "
+            "department, weekly_limit_hours) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (organization_id, employee_code) DO NOTHING",
+            (org_id, employee_code, full_name, email, user_row["id"] if user_row else None, department, limit),
+        )
+
+    for code, course_list in COURSES.items():
+        for course_code, name, semester, weekly_hours in course_list:
+            insert(
+                "INSERT INTO course (organization_id, programme_id, code, name, semester, weekly_hours) "
+                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (programme_id, code) DO NOTHING",
+                (org_id, programmes[code], course_code, name, semester, weekly_hours),
+            )
+
+    bca_total = sum(item["amount_paise"] for item in BCA_INSTALMENTS)
+    insert(
+        "INSERT INTO fee_structure (organization_id, programme_id, intake_id, name, currency, "
+        "total_paise, instalments) VALUES (%s, %s, %s, %s, 'INR', %s, %s::jsonb) "
+        "ON CONFLICT (programme_id, name) DO NOTHING",
+        (
+            org_id,
+            programmes["BCA"],
+            intakes["BCA"],
+            "BCA Fee Structure 2026-27",
+            bca_total,
+            json.dumps(BCA_INSTALMENTS),
+        ),
+    )
+    return created
 
 
 def run() -> None:
@@ -52,8 +172,10 @@ def run() -> None:
                 (org["id"], email, full_name, hash_password(DEFAULT_PASSWORD), role),
             )
             created += 1
+        masters_created = _seed_masters(conn, org["id"])
     print(f"organization ready: {ORG['name']}")
     print(f"users created: {created}")
+    print(f"master rows created: {masters_created}")
     if created:
         print(f"demo password for all users: {DEFAULT_PASSWORD}")
 
