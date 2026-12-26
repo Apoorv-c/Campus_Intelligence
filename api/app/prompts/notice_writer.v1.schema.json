@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "notice_writer.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["subject", "body", "sensitive", "confidence"],
+  "properties": {
+    "subject": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+    "sensitive": { "type": "boolean" },
+    "confidence": { "type": "string", "enum": ["low", "medium", "high"] }
+  }
+}

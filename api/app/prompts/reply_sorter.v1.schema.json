@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "reply_sorter.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["category", "urgency", "needs_human", "suggested_action", "confidence"],
+  "properties": {
+    "category": {
+      "type": "string",
+      "enum": ["admission_enquiry", "fee_payment", "document_query", "timetable_query", "other"]
+    },
+    "urgency": { "type": "string", "enum": ["low", "normal", "high"] },
+    "needs_human": { "type": "boolean" },
+    "suggested_action": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "confidence": { "type": "string", "enum": ["low", "medium", "high"] }
+  }
+}
