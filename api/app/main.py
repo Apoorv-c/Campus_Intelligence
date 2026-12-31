@@ -12,6 +12,7 @@ from .auth import router as auth_router
 from .config import allowed_origins, settings
 from .db import check_db
 from .errors import register_error_handlers
+from .faculty import router as faculty_router
 from .finance import router as finance_router
 from .masters import router as masters_router
 from .middleware import add_request_id
@@ -55,6 +56,7 @@ app.include_router(ai_router, prefix="/api/v1")
 app.include_router(admissions_router, prefix="/api/v1")
 app.include_router(public_router, prefix="/api/v1")
 app.include_router(finance_router, prefix="/api/v1")
+app.include_router(faculty_router, prefix="/api/v1")
 
 
 @app.get("/")
