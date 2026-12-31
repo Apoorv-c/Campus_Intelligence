@@ -35,7 +35,7 @@ def org():
             ).fetchone()
             org_id = row["id"]
             users = {}
-            for role in ("admissions_officer", "system_administrator"):
+            for role in ("admissions_officer", "registrar", "system_administrator"):
                 email = f"{role}.{key}.{suffix}@test.local"
                 u = conn.execute(
                     """
@@ -52,6 +52,19 @@ def org():
     ids = [data["a"]["id"], data["b"]["id"]]
     with owner_conn() as conn:
         conn.execute("DELETE FROM ai_call WHERE organization_id = ANY(%s)", (ids,))
+        for table in (
+            "outbox_event",
+            "fee_plan_instalment",
+            "fee_plan",
+            "student",
+            "seat_hold",
+            "offer",
+            "application_document",
+            "application",
+            "enquiry",
+            "eligibility_rule",
+        ):
+            conn.execute(f"DELETE FROM {table} WHERE organization_id = ANY(%s)", (ids,))
         for table in ("fee_structure", "course", "teacher", "room", "section", "intake", "programme"):
             conn.execute(f"DELETE FROM {table} WHERE organization_id = ANY(%s)", (ids,))
         conn.execute("ALTER TABLE audit_event DISABLE TRIGGER audit_event_no_change")
