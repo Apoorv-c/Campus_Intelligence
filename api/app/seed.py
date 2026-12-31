@@ -52,8 +52,10 @@ ROOMS = [
 
 TEACHERS = [
     ("T001", "Dr. Neha Kulkarni", "neha.kulkarni@mit.edu.in", "Computer Applications", 18),
-    ("T002", "Dr. Meera Iyer", "meera.iyer@mit.edu.in", "Management Studies", 18),
+    ("T002", "Dr. Meera Iyer", "meera.iyer@mit.edu.in", "Computer Applications", 18),
     ("T003", "Rajesh Malviya", "rajesh.malviya@mit.edu.in", "Computer Applications", 16),
+    ("T004", "Arjun Rao", "arjun.rao@mit.edu.in", "Computer Applications", 18),
+    ("T005", "Leela D'Souza", "leela.dsouza@mit.edu.in", "Computer Applications", 18),
 ]
 
 COURSES = {
@@ -61,12 +63,43 @@ COURSES = {
         ("BCA-101", "Programming in C", 1, 4),
         ("BCA-102", "Mathematics for Computing", 1, 3),
         ("BCA-103", "Communication Skills", 1, 2),
+        ("BCA-104", "Databases", 2, 4),
+        ("BCA-105", "Cloud Basics", 2, 3),
     ],
     "BBA": [
         ("BBA-101", "Principles of Management", 1, 4),
         ("BBA-102", "Business Economics", 1, 3),
     ],
 }
+
+# PRD 6.7 case study: January 2027 term, Computer Applications department.
+FACULTY_DEPARTMENT = "Computer Applications"
+FACULTY_TERM = ("January 2027", date(2027, 1, 4), date(2027, 5, 15))
+FACULTY_QUALIFICATIONS = {
+    "T001": ["BCA-101", "BCA-102", "BCA-104"],
+    "T004": ["BCA-101", "BCA-102", "BCA-104"],
+    "T005": ["BCA-103"],
+}
+# Existing teaching load: Kulkarni 16 h, Arjun Rao 14 h, Leela D'Souza 4 h (+ 6 other duties = 10).
+FACULTY_ASSIGNMENTS = [
+    ("T001", "BCA-101", "A", "A", 4),
+    ("T001", "BCA-101", "B", "B", 4),
+    ("T001", "BCA-104", "A", "A", 4),
+    ("T001", "BCA-104", "B", "B", 4),
+    ("T004", "BCA-101", "A", "A1", 2),
+    ("T004", "BCA-101", "A", "A2", 2),
+    ("T004", "BCA-101", "B", "B1", 2),
+    ("T004", "BCA-101", "B", "B2", 2),
+    ("T004", "BCA-102", "A", "A", 3),
+    ("T004", "BCA-102", "B", "B", 3),
+    ("T005", "BCA-103", "A", "A", 2),
+    ("T005", "BCA-103", "B", "B", 2),
+]
+# Open groups: Section B needs two laboratory groups of 2 hours each.
+FACULTY_OPEN_GROUPS = [
+    ("BCA-104", "B", "B1", 2),
+    ("BCA-104", "B", "B2", 2),
+]
 
 
 def _seed_masters(conn, org_id) -> int:
@@ -123,6 +156,13 @@ def _seed_masters(conn, org_id) -> int:
             "ON CONFLICT (organization_id, employee_code) DO NOTHING",
             (org_id, employee_code, full_name, email, user_row["id"] if user_row else None, department, limit),
         )
+
+    # The Head of Department (Dr. Meera Iyer) allocates for Computer Applications.
+    conn.execute(
+        "UPDATE teacher SET department = %s WHERE organization_id = %s AND employee_code = 'T002' "
+        "AND department = 'Management Studies'",
+        (FACULTY_DEPARTMENT, org_id),
+    )
 
     for code, course_list in COURSES.items():
         for course_code, name, semester, weekly_hours in course_list:
@@ -201,6 +241,118 @@ def _seed_masters(conn, org_id) -> int:
     return created
 
 
+def _seed_faculty(conn, org_id) -> int:
+    """PRD 6.7 demo: January 2027 term, qualifications, existing load and open lab groups."""
+    created = 0
+    term_name, starts_on, ends_on = FACULTY_TERM
+    created += conn.execute(
+        "INSERT INTO academic_term (organization_id, name, starts_on, ends_on) "
+        "VALUES (%s, %s, %s, %s) ON CONFLICT (organization_id, name) DO NOTHING",
+        (org_id, term_name, starts_on, ends_on),
+    ).rowcount
+    term = conn.execute(
+        "SELECT id FROM academic_term WHERE organization_id = %s AND name = %s", (org_id, term_name)
+    ).fetchone()
+
+    hod = conn.execute("SELECT id FROM app_user WHERE email = %s", ("meera.iyer@mit.edu.in",)).fetchone()
+    approved_by = hod["id"] if hod else None
+
+    teachers = {
+        str(row["employee_code"]): row["id"]
+        for row in conn.execute(
+            "SELECT id, employee_code FROM teacher WHERE organization_id = %s", (org_id,)
+        ).fetchall()
+    }
+    courses = {
+        str(row["code"]): row["id"]
+        for row in conn.execute(
+            """
+            SELECT c.id, c.code FROM course c JOIN programme p ON p.id = c.programme_id
+            WHERE c.organization_id = %s AND p.code = 'BCA'
+            """,
+            (org_id,),
+        ).fetchall()
+    }
+    sections = {
+        str(row["name"]): row["id"]
+        for row in conn.execute(
+            """
+            SELECT s.id, s.name FROM section s
+            JOIN intake i ON i.id = s.intake_id
+            JOIN programme p ON p.id = i.programme_id
+            WHERE s.organization_id = %s AND p.code = 'BCA' AND i.name = '2026-27 Odd Semester'
+            """,
+            (org_id,),
+        ).fetchall()
+    }
+    if term is None or not teachers or not courses or not sections:
+        return created
+
+    # Other duties for Leela D'Souza (Examination cell, 6 h) and one unavailable slot for Dr. Kulkarni.
+    conn.execute(
+        "UPDATE teacher SET other_duties_hours = 6, other_duties_note = 'Examination cell' "
+        "WHERE organization_id = %s AND employee_code = 'T005' AND other_duties_hours = 0 "
+        "AND other_duties_note IS NULL",
+        (org_id,),
+    )
+    friday = json.dumps(
+        [{"day": "Friday", "from": "14:00", "to": "18:00", "reason_category": "training"}]
+    )
+    conn.execute(
+        "UPDATE teacher SET unavailable = %s::jsonb WHERE organization_id = %s "
+        "AND employee_code = 'T001' AND unavailable = '[]'::jsonb",
+        (friday, org_id),
+    )
+
+    for employee_code, course_codes in FACULTY_QUALIFICATIONS.items():
+        teacher_id = teachers.get(employee_code)
+        if teacher_id is None:
+            continue
+        for course_code in course_codes:
+            course_id = courses.get(course_code)
+            if course_id is None:
+                continue
+            created += conn.execute(
+                "INSERT INTO teacher_qualification "
+                "(organization_id, teacher_id, course_id, approved_by, approved_at) "
+                "VALUES (%s, %s, %s, %s, now()) ON CONFLICT (teacher_id, course_id) DO NOTHING",
+                (org_id, teacher_id, course_id, approved_by),
+            ).rowcount
+
+    for employee_code, course_code, section_name, group_label, hours in FACULTY_ASSIGNMENTS:
+        teacher_id = teachers.get(employee_code)
+        course_id = courses.get(course_code)
+        section_id = sections.get(section_name)
+        if teacher_id is None or course_id is None or section_id is None:
+            continue
+        created += conn.execute(
+            """
+            INSERT INTO teaching_assignment
+                (organization_id, term_id, department, course_id, section_id, group_label, hours,
+                 teacher_id, status)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'assigned')
+            ON CONFLICT (term_id, course_id, group_label) DO NOTHING
+            """,
+            (org_id, term["id"], FACULTY_DEPARTMENT, course_id, section_id, group_label, hours, teacher_id),
+        ).rowcount
+
+    for course_code, section_name, group_label, hours in FACULTY_OPEN_GROUPS:
+        course_id = courses.get(course_code)
+        section_id = sections.get(section_name)
+        if course_id is None or section_id is None:
+            continue
+        created += conn.execute(
+            """
+            INSERT INTO teaching_assignment
+                (organization_id, term_id, department, course_id, section_id, group_label, hours, status)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'open')
+            ON CONFLICT (term_id, course_id, group_label) DO NOTHING
+            """,
+            (org_id, term["id"], FACULTY_DEPARTMENT, course_id, section_id, group_label, hours),
+        ).rowcount
+    return created
+
+
 def run() -> None:
     with connection() as conn:
         org = conn.execute(
@@ -225,9 +377,11 @@ def run() -> None:
             )
             created += 1
         masters_created = _seed_masters(conn, org["id"])
+        faculty_created = _seed_faculty(conn, org["id"])
     print(f"organization ready: {ORG['name']}")
     print(f"users created: {created}")
     print(f"master rows created: {masters_created}")
+    print(f"faculty rows created: {faculty_created}")
     if created:
         print(f"demo password for all users: {DEFAULT_PASSWORD}")
 
