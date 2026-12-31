@@ -19,6 +19,7 @@ web/.env.local
 *.log
 data/
 tmp/
+api/storage/
 
 # OS and editor
 .DS_Store
