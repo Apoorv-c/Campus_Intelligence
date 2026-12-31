@@ -33,6 +33,13 @@ class Settings(BaseSettings):
     document_storage_dir: str = "api/storage"
     document_max_bytes: int = 5 * 1024 * 1024
 
+    # Campus Finance (PRD 6.4, 12.4).
+    match_formula: str = "match-1.2"
+    auto_match_from: int = 90
+    auto_match_margin: int = 15
+    match_date_window_days: int = 7
+    statement_max_bytes: int = 2 * 1024 * 1024
+
 
 settings = Settings()
 

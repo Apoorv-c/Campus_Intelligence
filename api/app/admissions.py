@@ -30,7 +30,7 @@ import io
 import json
 import re
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 from uuid import UUID
 
@@ -704,6 +704,10 @@ def _fee_plan_out(conn, application_id: str) -> dict | None:
         "name": plan["name"],
         "currency": plan["currency"],
         "total_paise": int(plan["total_paise"]),
+        "fee_heads": plan.get("fee_heads") or [],
+        "gross_paise": sum(int(h.get("amount_paise", 0)) for h in (plan.get("fee_heads") or []))
+        or int(plan["total_paise"]) + int(plan.get("scholarship_paise") or 0),
+        "scholarship_paise": int(plan.get("scholarship_paise") or 0),
         "status": plan["status"],
         "instalments": [
             {
@@ -713,6 +717,7 @@ def _fee_plan_out(conn, application_id: str) -> dict | None:
                 "amount_paise": int(i["amount_paise"]),
                 "due_on": _iso(i["due_on"]),
                 "paid_paise": int(i["paid_paise"]),
+                "waived_paise": int(i.get("waived_paise") or 0),
                 "status": i["status"],
                 "payment_reference": i["payment_reference"],
                 "paid_at": _iso(i["paid_at"]),
@@ -1582,16 +1587,36 @@ def recommend_application(
     return detail
 
 
+def scholarship_paise_for(fee_heads: list[dict], scholarship: dict | None) -> int:
+    """Scholarship = percent of one fee head (PRD 6.4: 10% of tuition = 4,800)."""
+    if not isinstance(scholarship, dict) or not fee_heads:
+        return 0
+    head_code = scholarship.get("head")
+    try:
+        percent = Decimal(str(scholarship.get("percent", 0)))
+    except Exception:  # noqa: BLE001 - a bad setting means no scholarship
+        return 0
+    if percent <= 0 or percent > 100:
+        return 0
+    base = sum(int(h.get("amount_paise", 0)) for h in fee_heads if h.get("code") == head_code)
+    if base <= 0:
+        return 0
+    return int((Decimal(base) * percent / Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
 def _create_fee_plan(conn, user: CurrentUser, application_id: str, fee_structure: dict) -> dict:
     instalments = fee_structure["instalments"] or []
     if not instalments:
         raise AppError(422, "NO_FEE_STRUCTURE", "The fee structure has no instalments. Fix it in Masters first.")
     total = sum(int(item["amount_paise"]) for item in instalments)
+    fee_heads = fee_structure.get("fee_heads") or []
+    scholarship = scholarship_paise_for(fee_heads, fee_structure.get("scholarship"))
     plan = conn.execute(
         """
         INSERT INTO fee_plan
-            (organization_id, application_id, fee_structure_id, name, total_paise, created_by, updated_by)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+            (organization_id, application_id, fee_structure_id, name, total_paise, fee_heads,
+             scholarship_paise, created_by, updated_by)
+        VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
         RETURNING *
         """,
         (
@@ -1600,6 +1625,8 @@ def _create_fee_plan(conn, user: CurrentUser, application_id: str, fee_structure
             fee_structure["id"],
             fee_structure["name"],
             total,
+            json.dumps(fee_heads),
+            scholarship,
             user.user_id,
             user.user_id,
         ),

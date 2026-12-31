@@ -147,6 +147,30 @@ def _seed_masters(conn, org_id) -> int:
         ),
     )
 
+    # PRD 6.4 / AC1: fee heads 62,000, less merit scholarship 10% of tuition 4,800 = 57,200.
+    head_rows = {
+        "code": "tuition", "label": "Tuition", "amount_paise": 4800000, "refundable": False,
+    }
+    bca_heads = [
+        head_rows,
+        {"code": "laboratory", "label": "Laboratory", "amount_paise": 900000, "refundable": False},
+        {"code": "examination", "label": "Examination", "amount_paise": 300000, "refundable": False},
+        {"code": "library_deposit", "label": "Library deposit (refundable)", "amount_paise": 200000, "refundable": True},
+    ]
+    bca_scholarship = {"label": "Merit scholarship", "head": "tuition", "percent": 10}
+    conn.execute(
+        "UPDATE fee_structure SET fee_heads = %s::jsonb, scholarship = %s::jsonb "
+        "WHERE organization_id = %s AND name = %s AND fee_heads = '[]'::jsonb",
+        (json.dumps(bca_heads), json.dumps(bca_scholarship), org_id, "BCA Fee Structure 2026-27"),
+    )
+
+    # One demo bank account for the statement import (PRD 6.4).
+    insert(
+        "INSERT INTO bank_account (organization_id, name, bank_name, account_number) "
+        "VALUES (%s, %s, %s, %s) ON CONFLICT (organization_id, account_number) DO NOTHING",
+        (org_id, "Fee Collection Account", "State Bank of India (demo)", "DEMO-FEE-0001"),
+    )
+
     # Approved eligibility rules with a source and a date (PRD 3, 6.1).
     registrar = conn.execute("SELECT id FROM app_user WHERE email = %s", ("alok.trivedi@mit.edu.in",)).fetchone()
     approved_by = registrar["id"] if registrar else None
