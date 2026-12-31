@@ -64,6 +64,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { href: "/dashboard", label: "Home", show: true },
     { href: "/admissions", label: "Admissions", show: can("admissions.read") },
     { href: "/admissions/rules", label: "Eligibility rules", show: can("admissions.read") },
+    { href: "/finance", label: "Finance", show: can("finance.read") },
+    { href: "/finance/approvals", label: "Finance approvals", show: can("finance.read") },
     { href: "/ai", label: "AI helpers", show: can("ai.use") },
     { href: "/admin/users", label: "Users", show: can("admin.users") },
     { href: "/admin/masters", label: "Masters", show: can("masters.read") },

@@ -20,6 +20,24 @@ const CARDS = [
     permission: "admissions.read",
   },
   {
+    href: "/finance",
+    title: "Campus Finance",
+    text: "Bank statement import with total check, match score with reasons, match, split or not a fee, receipts and reversals.",
+    permission: "finance.read",
+  },
+  {
+    href: "/finance/ledger",
+    title: "Student ledger",
+    text: "Fee plan, instalments, payments, credit balance, waivers and refunds, with a running balance.",
+    permission: "finance.read",
+  },
+  {
+    href: "/finance/approvals",
+    title: "Finance approvals",
+    text: "Refunds and waivers for the finance head. Two people are needed; self approval returns 403.",
+    permission: "finance.read",
+  },
+  {
     href: "/ai",
     title: "AI helpers",
     text: "Document Reader, Notice Writer and Reply Sorter. They suggest only, and you can type the values by hand.",
