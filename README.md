@@ -120,6 +120,21 @@ All demo users use the password `Campus@123`. The organization is Malwa Institut
 | GET, POST, PATCH | `/api/v1/admissions/rules` | read / Registrar | Eligibility rules with source and effective date |
 | GET | `/api/v1/public/{org}/programmes` | anyone (no login) | Open programmes, seats and fee for the public form CI-S10 |
 | POST | `/api/v1/public/{org}/enquiries` | anyone (no login) | Send one enquiry (409 `DUPLICATE_APPLICANT`) |
+| GET | `/api/v1/bank-accounts` | roles with `finance.read` | Bank accounts of the organization |
+| GET, POST | `/api/v1/bank-statements` | roles with `finance.read` / Accounts Officer | List imports, or import a statement CSV (total check, repeat refs skipped) |
+| GET | `/api/v1/payments` | roles with `finance.read` | Bank lines (filter by status and text) |
+| GET | `/api/v1/payments/{id}` | roles with `finance.read` | One bank line with allocations and reversal |
+| GET | `/api/v1/payments/{id}/candidates` | roles with `finance.read` | Match-1.2 candidates with points and reasons |
+| POST | `/api/v1/payments/{id}/allocations` | Accounts Officer | Match, split or keep credit (`Idempotency-Key` header; writes receipt, events, seat hold) |
+| POST | `/api/v1/payments/{id}/not-a-fee` | Accounts Officer | Mark a bank line as not a fee (reason needed) |
+| POST | `/api/v1/payment-allocations/{id}/reversal` | Accounts Officer | Reverse one allocation with a reason; keeps the row and the receipt |
+| GET | `/api/v1/receipts`, `/api/v1/receipts/{id}/pdf` | roles with `finance.read` | Receipt list, one-page receipt PDF |
+| GET | `/api/v1/finance/journal.csv` | roles with `finance.read` | Journal CSV for accounting |
+| GET | `/api/v1/finance/overview` | roles with `finance.read` | Queue, matched, not-a-fee, fees received, credit and pending counts |
+| GET | `/api/v1/finance/students` | roles with `finance.read` | Students for the ledger search |
+| GET | `/api/v1/finance/students/{id}/ledger` | roles with `finance.read` | Fee plan, instalments, ledger entries and credit balance |
+| GET, POST | `/api/v1/approvals` | roles with `finance.read` / Accounts Officer | List refund and waiver requests, or ask for one |
+| POST | `/api/v1/approvals/{id}/decision` | Finance Head | Approve or reject; the same person gets 403 `SELF_APPROVAL` |
 
 Errors always have the shape `{"error": {"code", "message", "fields", "request_id"}}`. The same request id is in the `X-Request-Id` header.
 
@@ -139,6 +154,9 @@ Errors always have the shape `{"error": {"code", "message", "fields", "request_i
 | `/admin/users` | Users: invite, role, end date, active flag |
 | `/admin/masters` | Programmes, intakes, sections, rooms, teachers, courses, fee structures (form or CSV) |
 | `/admin/audit` | Audit history: who did what and when |
+| `/finance` | Campus Finance: import statement, three-column matching CI-S3, receipts, journal CSV |
+| `/finance/ledger` | Student ledger: fee plan, instalments, entries, refund and waiver requests |
+| `/finance/approvals` | Finance approvals CI-S13: refund and waiver decisions (Finance Head) |
 
 The web server passes `/api/...` to the API on port 8000, so the session cookie works from the browser.
 
@@ -164,14 +182,18 @@ api/            FastAPI app
   app/ai/            AI gateway: prompts loader, providers, gateway, routes
   app/prompts/       prompt files with version and JSON schema
   app/admissions.py  Admissions Desk: enquiry, application, checklist, documents, rules, offer, seats, fee plan
+  app/finance.py     Campus Finance: statement import, match-1.2, allocation, reversal, receipts, ledger, approvals
+  app/mock_bank.py   mock bank statement and truth file generator (PRD 16.1)
+  app/pdf_tools.py   small one-page PDF writer for receipts
   app/public.py      public enquiry form routes (no login)
   app/workers.py     offer expiry worker (every 5 minutes, also inside the API process)
   app/storage.py     private local document storage (api/storage, not in git)
   tests/             pytest tests
-db/migrations/  SQL migrations (0001 baseline, 0002 foundation, 0003 masters, 0004 ai, 0005 admissions)
+db/migrations/  SQL migrations (0001 baseline, 0002 foundation, 0003 masters, 0004 ai, 0005 admissions, 0006 finance)
 web/            Next.js app
   src/lib/api.ts         fetch helper with one error type
   src/lib/admissions.ts  admissions types, labels and document upload helper
+  src/lib/finance.ts     finance types, rupee format and matching helpers
   src/lib/masters.ts     form and table layout for the seven master kinds
   src/lib/roles.ts       role names and rupee format
   src/app/login          sign in
@@ -179,6 +201,7 @@ web/            Next.js app
   src/app/enquiry        public enquiry form CI-S10
   src/app/(app)/admin    users, masters and audit history screens
   src/app/(app)/admissions  board CI-S9, application CI-S2, eligibility rules
+  src/app/(app)/finance     matching CI-S3, student ledger, approvals CI-S13
 docs/decisions/ Decision notes (PRD Section 19)
 CHECKPOINTS.md  Build plan and day estimate
 ```
@@ -194,6 +217,7 @@ cd api && .venv/Scripts/python -m app.migrate   # apply new migrations
 cd api && .venv/Scripts/python -m app.seed      # create demo organization, role users and masters (safe to run again)
 cd api && .venv/Scripts/python -m pytest        # API tests
 cd api && .venv/Scripts/python -m app.workers --once   # release expired seat holds now (the API also runs this every 5 minutes)
+cd api && .venv/Scripts/python -m app.mock_bank --out sample_data   # demo bank statement CSV (+ truth file in sample_data/truth)
 ```
 
 ## Admissions settings (`.env`)
@@ -207,6 +231,16 @@ cd api && .venv/Scripts/python -m app.workers --once   # release expired seat ho
 | `DOCUMENT_MAX_BYTES` | `5242880` | Largest document file (5 MB) |
 
 Web: the public form uses `NEXT_PUBLIC_ORG_SLUG` (default `mit-indore`) to find the college.
+
+## Finance settings (`.env`)
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `MATCH_FORMULA` | `match-1.2` | Formula name saved on each match and allocation |
+| `AUTO_MATCH_FROM` | `90` | Points needed for an automatic match during import |
+| `AUTO_MATCH_MARGIN` | `15` | The best candidate must lead the second one by this many points |
+| `MATCH_DATE_WINDOW_DAYS` | `7` | Days around the due date that earn the 10 date points |
+| `STATEMENT_MAX_BYTES` | `2097152` | Largest statement CSV (2 MB) |
 
 ## AI settings (`.env`)
 
@@ -232,7 +266,7 @@ to type the values by hand.
 - [x] Checkpoint 2 — Admin and masters
 - [x] Checkpoint 3 — AI gateway and helpers
 - [x] Checkpoint 4 — Admissions Desk
-- [ ] Checkpoint 5 — Campus Finance
+- [x] Checkpoint 5 — Campus Finance
 - [ ] Checkpoint 6 — Faculty Intelligence
 - [ ] Checkpoint 7 — TimeTable AI
 - [ ] Checkpoint 8 — ParentConnect
