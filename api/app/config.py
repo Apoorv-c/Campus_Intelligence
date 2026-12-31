@@ -26,6 +26,13 @@ class Settings(BaseSettings):
     ai_input_price_micros_per_1k: int = 0
     ai_output_price_micros_per_1k: int = 0
 
+    # Admissions Desk (PRD 3).
+    offer_reply_days: int = 7
+    offer_expiry_interval_seconds: int = 300
+    worker_enabled: bool = True
+    document_storage_dir: str = "api/storage"
+    document_max_bytes: int = 5 * 1024 * 1024
+
 
 settings = Settings()
 
