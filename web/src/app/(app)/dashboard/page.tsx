@@ -38,6 +38,18 @@ const CARDS = [
     permission: "finance.read",
   },
   {
+    href: "/faculty",
+    title: "Faculty workload",
+    text: "Department workload board: qualifications, weekly limit, other duties, unavailability, open groups, two allocation options and load exceptions.",
+    permission: "faculty.read",
+  },
+  {
+    href: "/faculty/me",
+    title: "My workload",
+    text: "Your own teaching hours, other duties, remaining hours and qualifications for the term.",
+    permission: "workload.read_own",
+  },
+  {
     href: "/ai",
     title: "AI helpers",
     text: "Document Reader, Notice Writer and Reply Sorter. They suggest only, and you can type the values by hand.",
@@ -95,8 +107,8 @@ export default function DashboardPage() {
 
       {cards.length === 0 ? (
         <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
-          Your role has no admin screens yet. Later checkpoints add the Admissions Desk, Finance,
-          Faculty, TimeTable and ParentConnect screens.
+          Your role has no screens yet. Later checkpoints add the TimeTable studio,
+          ParentConnect, policies, placement and reports.
         </p>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

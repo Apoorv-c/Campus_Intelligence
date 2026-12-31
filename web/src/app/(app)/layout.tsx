@@ -66,6 +66,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { href: "/admissions/rules", label: "Eligibility rules", show: can("admissions.read") },
     { href: "/finance", label: "Finance", show: can("finance.read") },
     { href: "/finance/approvals", label: "Finance approvals", show: can("finance.read") },
+    { href: "/faculty", label: "Faculty", show: can("faculty.read") },
+    { href: "/faculty/me", label: "My workload", show: can("workload.read_own") },
     { href: "/ai", label: "AI helpers", show: can("ai.use") },
     { href: "/admin/users", label: "Users", show: can("admin.users") },
     { href: "/admin/masters", label: "Masters", show: can("masters.read") },
@@ -94,7 +96,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         </div>
         <nav className="mx-auto flex w-full max-w-6xl flex-wrap gap-1 px-4 pb-2 sm:px-6">
           {nav.map((item) => {
-            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+            const active =
+              item.href === "/faculty"
+                ? pathname === "/faculty" || (pathname.startsWith("/faculty/") && !pathname.startsWith("/faculty/me"))
+                : pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
               <Link
                 key={item.href}
