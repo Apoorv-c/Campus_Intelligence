@@ -83,6 +83,13 @@ export default function LoginPage() {
       </form>
 
       <p className="text-center text-xs text-slate-500">
+        New applicant?{" "}
+        <a className="underline" href="/enquiry">
+          Open the enquiry form
+        </a>
+      </p>
+
+      <p className="text-center text-xs text-slate-500">
         <a className="underline" href="/">
           Back to setup status
         </a>

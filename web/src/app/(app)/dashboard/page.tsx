@@ -8,6 +8,18 @@ import { roleName } from "../../../lib/roles";
 
 const CARDS = [
   {
+    href: "/admissions",
+    title: "Admissions Desk",
+    text: "Enquiry to enrolled: checklist, document check, eligibility, recommend, registrar offer with seat hold, fee plan and free seats.",
+    permission: "admissions.read",
+  },
+  {
+    href: "/admissions/rules",
+    title: "Eligibility rules",
+    text: "Approved rules for each programme, with a source and an effective date.",
+    permission: "admissions.read",
+  },
+  {
     href: "/ai",
     title: "AI helpers",
     text: "Document Reader, Notice Writer and Reply Sorter. They suggest only, and you can type the values by hand.",

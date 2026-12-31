@@ -62,6 +62,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const can = (permission: string) => session.permissions.includes(permission);
   const nav = [
     { href: "/dashboard", label: "Home", show: true },
+    { href: "/admissions", label: "Admissions", show: can("admissions.read") },
+    { href: "/admissions/rules", label: "Eligibility rules", show: can("admissions.read") },
     { href: "/ai", label: "AI helpers", show: can("ai.use") },
     { href: "/admin/users", label: "Users", show: can("admin.users") },
     { href: "/admin/masters", label: "Masters", show: can("masters.read") },
