@@ -37,6 +37,7 @@ PERMISSIONS: dict[str, set[str]] = {
     },
     "registrar": {
         "admissions.read",
+        "admissions.rules",
         "ai.use",
         "application.approve",
         "document.read",

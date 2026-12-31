@@ -146,6 +146,34 @@ def _seed_masters(conn, org_id) -> int:
             json.dumps(BCA_INSTALMENTS),
         ),
     )
+
+    # Approved eligibility rules with a source and a date (PRD 3, 6.1).
+    registrar = conn.execute("SELECT id FROM app_user WHERE email = %s", ("alok.trivedi@mit.edu.in",)).fetchone()
+    approved_by = registrar["id"] if registrar else None
+    source = "Academic Council minutes, 12 June 2026"
+    effective = date(2026, 6, 12)
+    common_rules = [
+        (
+            "required_documents",
+            "Documents needed",
+            "required_documents",
+            {"kinds": ["photo", "marksheet_10", "marksheet_12", "id_proof"]},
+        ),
+        ("min_age", "Minimum age", "min_age_years", 16),
+        ("guardian_under_18", "Guardian for minors", "guardian_under_age", 18),
+    ]
+    marks_rules = {
+        "BCA": [("min_marks_bca", "Minimum class 12 marks (BCA)", "min_percentage", 45)],
+        "BBA": [("min_marks_bba", "Minimum class 12 marks (BBA)", "min_percentage", 40)],
+    }
+    for code, programme_id in programmes.items():
+        for rule_code, label, rule_type, value in common_rules + marks_rules.get(code, []):
+            insert(
+                "INSERT INTO eligibility_rule (organization_id, programme_id, code, label, rule_type, value, "
+                "source, effective_date, approved_by, approved_at) VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, now()) "
+                "ON CONFLICT (programme_id, code) DO NOTHING",
+                (org_id, programme_id, rule_code, label, rule_type, json.dumps(value), source, effective, approved_by),
+            )
     return created
 
 
