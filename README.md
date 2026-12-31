@@ -135,6 +135,19 @@ All demo users use the password `Campus@123`. The organization is Malwa Institut
 | GET | `/api/v1/finance/students/{id}/ledger` | roles with `finance.read` | Fee plan, instalments, ledger entries and credit balance |
 | GET, POST | `/api/v1/approvals` | roles with `finance.read` / Accounts Officer | List refund and waiver requests, or ask for one |
 | POST | `/api/v1/approvals/{id}/decision` | Finance Head | Approve or reject; the same person gets 403 `SELF_APPROVAL` |
+| GET, POST | `/api/v1/faculty/terms` | Head of Department | List terms, or add one (needs `faculty.read`) |
+| GET | `/api/v1/faculty/terms/{id}/workload` | Head of Department | Workload board CI-S5 for your department: load bars, open groups with candidates, exceptions |
+| GET | `/api/v1/faculty/terms/{id}/proposal` | Head of Department | Two allocation options for the open groups (rule and share first) |
+| POST | `/api/v1/faculty/terms/{id}/assignments` | Head of Department | Add a course group to your department |
+| POST | `/api/v1/faculty/assignments/{id}/assign` | Head of Department | Assign or replace a teacher; 422 `LOAD_LIMIT`, 422 `NOT_QUALIFIED` |
+| POST | `/api/v1/faculty/terms/{id}/allocation/approve` | Head of Department | Approve the allocation and publish `allocation_approved` |
+| GET | `/api/v1/faculty/assignments.csv?term_id=...` | Head of Department | Allocation list by department as CSV (logged with the purpose) |
+| PATCH | `/api/v1/faculty/teachers/{id}` | Head of Department | Other duties hours and note, unavailable times (needs `If-Match`) |
+| POST | `/api/v1/faculty/teachers/{id}/qualifications` | Head of Department | Approve a course for a teacher |
+| POST | `/api/v1/faculty/teachers/{id}/qualifications/{course_id}/revoke` | Head of Department | Remove a qualification (kept in the table, marked revoked) |
+| GET, POST | `/api/v1/faculty/load-exceptions` | Head of Department | List or request a load exception with a reason and an end date |
+| POST | `/api/v1/faculty/load-exceptions/{id}/decision` | Head of Department | Approve or reject an exception; an expired date gets 422 `END_DATE_PASSED` |
+| GET | `/api/v1/faculty/me?term_id=...` | Teacher | Own load, assignments, qualifications and exceptions only |
 
 Errors always have the shape `{"error": {"code", "message", "fields", "request_id"}}`. The same request id is in the `X-Request-Id` header.
 
@@ -157,6 +170,8 @@ Errors always have the shape `{"error": {"code", "message", "fields", "request_i
 | `/finance` | Campus Finance: import statement, three-column matching CI-S3, receipts, journal CSV |
 | `/finance/ledger` | Student ledger: fee plan, instalments, entries, refund and waiver requests |
 | `/finance/approvals` | Finance approvals CI-S13: refund and waiver decisions (Finance Head) |
+| `/faculty` | Workload board CI-S5: load bars with limit line, open groups, two proposals, exceptions, CSV export (Head of Department) |
+| `/faculty/me` | My workload: own load bar, teaching, qualifications, unavailable times, exceptions (Teacher) |
 
 The web server passes `/api/...` to the API on port 8000, so the session cookie works from the browser.
 
@@ -183,17 +198,19 @@ api/            FastAPI app
   app/prompts/       prompt files with version and JSON schema
   app/admissions.py  Admissions Desk: enquiry, application, checklist, documents, rules, offer, seats, fee plan
   app/finance.py     Campus Finance: statement import, match-1.2, allocation, reversal, receipts, ledger, approvals
+  app/faculty.py     Faculty Intelligence: terms, workload board, proposals, assignments, exceptions, qualifications
   app/mock_bank.py   mock bank statement and truth file generator (PRD 16.1)
   app/pdf_tools.py   small one-page PDF writer for receipts
   app/public.py      public enquiry form routes (no login)
   app/workers.py     offer expiry worker (every 5 minutes, also inside the API process)
   app/storage.py     private local document storage (api/storage, not in git)
   tests/             pytest tests
-db/migrations/  SQL migrations (0001 baseline, 0002 foundation, 0003 masters, 0004 ai, 0005 admissions, 0006 finance)
+db/migrations/  SQL migrations (0001 baseline, 0002 foundation, 0003 masters, 0004 ai, 0005 admissions, 0006 finance, 0007 faculty)
 web/            Next.js app
   src/lib/api.ts         fetch helper with one error type
   src/lib/admissions.ts  admissions types, labels and document upload helper
   src/lib/finance.ts     finance types, rupee format and matching helpers
+  src/lib/faculty.ts     faculty types, load helpers and error text
   src/lib/masters.ts     form and table layout for the seven master kinds
   src/lib/roles.ts       role names and rupee format
   src/app/login          sign in
@@ -202,6 +219,7 @@ web/            Next.js app
   src/app/(app)/admin    users, masters and audit history screens
   src/app/(app)/admissions  board CI-S9, application CI-S2, eligibility rules
   src/app/(app)/finance     matching CI-S3, student ledger, approvals CI-S13
+  src/app/(app)/faculty     workload board CI-S5, my workload (teacher)
 docs/decisions/ Decision notes (PRD Section 19)
 CHECKPOINTS.md  Build plan and day estimate
 ```
@@ -231,6 +249,17 @@ cd api && .venv/Scripts/python -m app.mock_bank --out sample_data   # demo bank 
 | `DOCUMENT_MAX_BYTES` | `5242880` | Largest document file (5 MB) |
 
 Web: the public form uses `NEXT_PUBLIC_ORG_SLUG` (default `mit-indore`) to find the college.
+
+## Faculty demo data (after `python -m app.seed`)
+
+The seed adds the term **January 2027** (4 January to 15 May 2027) for the Computer Applications department:
+
+- Dr. Neha Kulkarni (T001): 16 teaching hours, limit 18, qualified for BCA-101, BCA-102 and BCA-104. Unavailable Friday 14:00 to 18:00 (training).
+- Arjun Rao (T004): 14 teaching hours, limit 18, qualified for BCA-101, BCA-102 and BCA-104.
+- Leela D'Souza (T005): 4 teaching hours plus 6 other duties (Examination cell), limit 18, qualified for BCA-103 only.
+- Open groups: BCA-104 Databases, Section B, groups B1 and B2, 2 hours each.
+
+The HOD (Dr. Meera Iyer) is linked to the Computer Applications department. The teacher user (neha.kulkarni@mit.edu.in) is linked to T001. Add BCA-105 Cloud Basics as an open group to see the "Nobody is qualified for Cloud Basics" gap.
 
 ## Finance settings (`.env`)
 
@@ -267,7 +296,7 @@ to type the values by hand.
 - [x] Checkpoint 3 — AI gateway and helpers
 - [x] Checkpoint 4 — Admissions Desk
 - [x] Checkpoint 5 — Campus Finance
-- [ ] Checkpoint 6 — Faculty Intelligence
+- [x] Checkpoint 6 — Faculty Intelligence
 - [ ] Checkpoint 7 — TimeTable AI
 - [ ] Checkpoint 8 — ParentConnect
 - [ ] Checkpoint 9 — Overview, reports, workers
