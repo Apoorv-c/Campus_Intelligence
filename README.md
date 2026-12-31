@@ -98,6 +98,28 @@ All demo users use the password `Campus@123`. The organization is Malwa Institut
 | POST | `/api/v1/ai/document-reader` | roles with `ai.use` | Suggest application fields from document text (suggestion only) |
 | POST | `/api/v1/ai/notice-writer` | roles with `ai.use` | Draft a notice from facts (draft only) |
 | POST | `/api/v1/ai/reply-sorter` | roles with `ai.use` | Sort a student or guardian message (suggestion only) |
+| GET, POST | `/api/v1/admissions/enquiries` | Admissions Officer | List enquiries, or add a walk-in, phone or camp enquiry (duplicate check) |
+| POST | `/api/v1/admissions/enquiries/{id}/convert` | Admissions Officer | Turn an enquiry into an application and build its checklist |
+| GET | `/api/v1/admissions/board` | roles with `admissions.read` | Board CI-S9: stage counts, open enquiries, free seats per intake |
+| GET | `/api/v1/admissions/seats?intake_id=...` | roles with `admissions.read` | Capacity, enrolled, active holds and free seats |
+| GET | `/api/v1/admissions/duplicates?mobile=...` | roles with `admissions.read` | Find duplicates by mobile, or by name + date of birth |
+| GET, POST | `/api/v1/admissions/applications` | roles with `admissions.read` / `admissions.write` | List or create applications (409 `DUPLICATE_APPLICANT`) |
+| GET | `/api/v1/admissions/applications/export.csv` | roles with `admissions.read` | Applications as CSV |
+| GET, PATCH | `/api/v1/admissions/applications/{id}` | read / Admissions Officer | Application CI-S2 detail (documents, eligibility, offer, seat hold, fee plan) |
+| POST | `/api/v1/admissions/applications/{id}/submit` | Admissions Officer | Submit a draft (minor guardian check) |
+| POST | `/api/v1/admissions/applications/{id}/recommend` | Admissions Officer | Recommend; 422 `DOCUMENT_MISSING` until every document is verified |
+| POST | `/api/v1/admissions/applications/{id}/approve` | Registrar | Offer + seat hold + fee plan in one transaction; 409 `NO_SEAT` when full |
+| POST | `/api/v1/admissions/applications/{id}/waitlist` | Admissions Officer | Put on the waiting list |
+| POST | `/api/v1/admissions/applications/{id}/accept` | Admissions Officer | Record acceptance; with the first instalment paid, the applicant becomes a student |
+| POST | `/api/v1/admissions/applications/{id}/enrol` | Admissions Officer | Enrol after acceptance with the first instalment reference |
+| POST | `/api/v1/admissions/applications/{id}/reject` | Admissions Officer | Reject with a reason; releases the seat hold |
+| POST | `/api/v1/admissions/applications/{id}/merge` | Admissions Officer | Merge a duplicate into this application |
+| POST, GET | `/api/v1/admissions/applications/{id}/documents/{doc}/file` | upload / `document.read` | Upload (JPG, PNG, WebP, PDF up to 5 MB) or open a private document |
+| POST | `.../documents/{doc}/verify`, `.../return` | `document.verify` | Verify, or return with a reason |
+| POST | `.../documents/{doc}/suggest` | roles with `ai.use` | AI suggestion beside the document (suggestion only) |
+| GET, POST, PATCH | `/api/v1/admissions/rules` | read / Registrar | Eligibility rules with source and effective date |
+| GET | `/api/v1/public/{org}/programmes` | anyone (no login) | Open programmes, seats and fee for the public form CI-S10 |
+| POST | `/api/v1/public/{org}/enquiries` | anyone (no login) | Send one enquiry (409 `DUPLICATE_APPLICANT`) |
 
 Errors always have the shape `{"error": {"code", "message", "fields", "request_id"}}`. The same request id is in the `X-Request-Id` header.
 
@@ -109,6 +131,10 @@ Errors always have the shape `{"error": {"code", "message", "fields", "request_i
 | `/login` | Sign in |
 | `/accept-invite?token=...` | Set a password from an invite link |
 | `/dashboard` | Home with the screens your role can open |
+| `/admissions` | Admissions Desk board CI-S9: stage counts, free seats, applications, enquiries, new application, CSV export |
+| `/admissions/application?id=...` | Application CI-S2: details, eligibility, checklist, documents, AI suggestion, offer, fee plan, student |
+| `/admissions/rules` | Eligibility rules: list, add or change (Registrar) |
+| `/enquiry` | Public enquiry form CI-S10 (no login) |
 | `/ai` | AI helpers: Document Reader, Notice Writer, Reply Sorter |
 | `/admin/users` | Users: invite, role, end date, active flag |
 | `/admin/masters` | Programmes, intakes, sections, rooms, teachers, courses, fee structures (form or CSV) |
@@ -137,15 +163,22 @@ api/            FastAPI app
   app/audit.py       audit history endpoint (CI-S8)
   app/ai/            AI gateway: prompts loader, providers, gateway, routes
   app/prompts/       prompt files with version and JSON schema
+  app/admissions.py  Admissions Desk: enquiry, application, checklist, documents, rules, offer, seats, fee plan
+  app/public.py      public enquiry form routes (no login)
+  app/workers.py     offer expiry worker (every 5 minutes, also inside the API process)
+  app/storage.py     private local document storage (api/storage, not in git)
   tests/             pytest tests
-db/migrations/  SQL migrations (0001 baseline, 0002 foundation, 0003 masters, 0004 ai)
+db/migrations/  SQL migrations (0001 baseline, 0002 foundation, 0003 masters, 0004 ai, 0005 admissions)
 web/            Next.js app
   src/lib/api.ts         fetch helper with one error type
+  src/lib/admissions.ts  admissions types, labels and document upload helper
   src/lib/masters.ts     form and table layout for the seven master kinds
   src/lib/roles.ts       role names and rupee format
   src/app/login          sign in
   src/app/accept-invite  set password from an invite
+  src/app/enquiry        public enquiry form CI-S10
   src/app/(app)/admin    users, masters and audit history screens
+  src/app/(app)/admissions  board CI-S9, application CI-S2, eligibility rules
 docs/decisions/ Decision notes (PRD Section 19)
 CHECKPOINTS.md  Build plan and day estimate
 ```
@@ -160,7 +193,20 @@ docker compose down -v               # also delete data
 cd api && .venv/Scripts/python -m app.migrate   # apply new migrations
 cd api && .venv/Scripts/python -m app.seed      # create demo organization, role users and masters (safe to run again)
 cd api && .venv/Scripts/python -m pytest        # API tests
+cd api && .venv/Scripts/python -m app.workers --once   # release expired seat holds now (the API also runs this every 5 minutes)
 ```
+
+## Admissions settings (`.env`)
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `OFFER_REPLY_DAYS` | `7` | Days the applicant has to accept an offer before the seat hold expires |
+| `OFFER_EXPIRY_INTERVAL_SECONDS` | `300` | How often the offer expiry worker runs |
+| `WORKER_ENABLED` | `true` | Start the expiry worker inside the API process |
+| `DOCUMENT_STORAGE_DIR` | `api/storage` | Private folder for uploaded documents (not in git) |
+| `DOCUMENT_MAX_BYTES` | `5242880` | Largest document file (5 MB) |
+
+Web: the public form uses `NEXT_PUBLIC_ORG_SLUG` (default `mit-indore`) to find the college.
 
 ## AI settings (`.env`)
 
@@ -185,7 +231,7 @@ to type the values by hand.
 - [x] Checkpoint 1 — Foundation: auth, roles, tenant, audit
 - [x] Checkpoint 2 — Admin and masters
 - [x] Checkpoint 3 — AI gateway and helpers
-- [ ] Checkpoint 4 — Admissions Desk
+- [x] Checkpoint 4 — Admissions Desk
 - [ ] Checkpoint 5 — Campus Finance
 - [ ] Checkpoint 6 — Faculty Intelligence
 - [ ] Checkpoint 7 — TimeTable AI
