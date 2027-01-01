@@ -74,6 +74,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       show: can("timetable.read") || can("timetable.approve") || can("timetable.publish"),
     },
     { href: "/timetable/me", label: "My timetable", show: can("timetable.read_own") },
+    { href: "/parentconnect", label: "ParentConnect", show: can("admissions.write") },
+    { href: "/portal", label: "Parent portal", show: session.user.role === "guardian" && can("portal.read_own") },
     { href: "/ai", label: "AI helpers", show: can("ai.use") },
     { href: "/admin/users", label: "Users", show: can("admin.users") },
     { href: "/admin/masters", label: "Masters", show: can("masters.read") },

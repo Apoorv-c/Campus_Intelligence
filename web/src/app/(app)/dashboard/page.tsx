@@ -68,6 +68,18 @@ const CARDS = [
     permission: "timetable.read_own",
   },
   {
+    href: "/parentconnect",
+    title: "ParentConnect",
+    text: "Guardian links, consent, notice preview with counts and reasons, quiet hours, weekly summary, approvals, delivery status and guardian replies.",
+    permission: "admissions.write",
+  },
+  {
+    href: "/portal",
+    title: "Parent portal",
+    text: "Your child's fees, Pay instalment steps, receipts, timetable, messages, reply to the office and change what you receive.",
+    permission: "portal.read_own",
+  },
+  {
     href: "/ai",
     title: "AI helpers",
     text: "Document Reader, Notice Writer and Reply Sorter. They suggest only, and you can type the values by hand.",

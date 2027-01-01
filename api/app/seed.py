@@ -476,6 +476,127 @@ def _seed_timetable(conn, org_id) -> int:
     return created
 
 
+PARENTCONNECT_TOPICS = [
+    ("fees", "Fees", "Fee reminders and receipts", False),
+    ("timetable", "Timetable", "Timetable changes and room changes", False),
+    ("attendance", "Attendance", "Attendance alerts", False),
+    ("exams", "Examinations", "Examination notices", False),
+    ("general", "General", "General announcements", False),
+    ("emergency", "Urgent safety", "Safety and urgent notices (legal duty)", True),
+]
+# code, name, topic, title, body (least information: no amounts, placeholders only)
+PARENTCONNECT_TEMPLATES = [
+    ("FEE-DUE-01", "Fee reminder", "fees", "Fee instalment due",
+     "Dear guardian of {student_name}, a fee instalment is due. Please sign in to the parent portal for details."),
+    ("TT-CHANGE-02", "Timetable change", "timetable", "Timetable change",
+     "Dear guardian of {student_name}, the timetable has changed. Please sign in to the parent portal to see the new timetable."),
+    ("ATT-01", "Attendance alert", "attendance", "Attendance alert",
+     "Dear guardian of {student_name}, please check the attendance record in the parent portal."),
+    ("EXAM-01", "Examination notice", "exams", "Examination notice",
+     "Dear guardian of {student_name}, a new examination notice is in the parent portal."),
+    ("GEN-01", "General notice", "general", "New message",
+     "Dear guardian of {student_name}, there is a new message from {institution} in the parent portal."),
+    ("URGENT-SAFETY-01", "Urgent safety notice", "emergency", "Please contact the office",
+     "Dear guardian of {student_name}, please contact the institution office now."),
+]
+
+
+def _seed_parentconnect(conn, org_id) -> int:
+    """PRD 6.3 demo: topics, approved English templates and the Riya Verma guardian link."""
+    created = 0
+    for code, name, description, legal_duty in PARENTCONNECT_TOPICS:
+        created += conn.execute(
+            "INSERT INTO notice_topic (organization_id, code, name, description, legal_duty) "
+            "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (organization_id, code) DO NOTHING",
+            (org_id, code, name, description, legal_duty),
+        ).rowcount
+    registrar = conn.execute("SELECT id FROM app_user WHERE email = %s", ("alok.trivedi@mit.edu.in",)).fetchone()
+    approved_by = registrar["id"] if registrar else None
+    for code, name, topic, title, body in PARENTCONNECT_TEMPLATES:
+        exists = conn.execute(
+            "SELECT 1 FROM notice_template WHERE organization_id = %s AND code = %s LIMIT 1", (org_id, code)
+        ).fetchone()
+        if exists is not None:
+            continue
+        created += conn.execute(
+            "INSERT INTO notice_template (organization_id, code, name, topic, language, version_no, title, body, "
+            "status, approved_by, approved_at) VALUES (%s, %s, %s, %s, 'en', 1, %s, %s, 'approved', %s, now())",
+            (org_id, code, name, topic, title, body, approved_by),
+        ).rowcount
+
+    # Riya Verma (student user) and Sanjay Kumar Verma (guardian user), PRD case study.
+    student_user = conn.execute("SELECT id FROM app_user WHERE email = %s", ("riya.verma@mit.edu.in",)).fetchone()
+    guardian_user = conn.execute("SELECT id FROM app_user WHERE email = %s", ("sanjay.verma@mit.edu.in",)).fetchone()
+    if student_user is None or guardian_user is None:
+        return created
+    existing_student = conn.execute(
+        "SELECT id FROM student WHERE organization_id = %s AND email = %s", (org_id, "riya.verma@mit.edu.in")
+    ).fetchone()
+    if existing_student is not None:
+        return created
+    programme = conn.execute("SELECT id FROM programme WHERE organization_id = %s AND code = 'BCA'", (org_id,)).fetchone()
+    intake = conn.execute(
+        "SELECT id FROM intake WHERE organization_id = %s AND programme_id = %s AND name = '2026-27 Odd Semester'",
+        (org_id, programme["id"] if programme else None),
+    ).fetchone()
+    section = conn.execute(
+        "SELECT id FROM section WHERE organization_id = %s AND intake_id = %s AND name = 'A'",
+        (org_id, intake["id"] if intake else None),
+    ).fetchone()
+    fee_structure = conn.execute(
+        "SELECT * FROM fee_structure WHERE organization_id = %s AND name = 'BCA Fee Structure 2026-27'", (org_id,)
+    ).fetchone()
+    if programme is None or intake is None or section is None or fee_structure is None:
+        return created
+    app_row = conn.execute(
+        "INSERT INTO application (organization_id, application_no, applicant_name, mobile, email, date_of_birth, "
+        "programme_id, intake_id, status, enrolled_at) "
+        "VALUES (%s, 'APP-2026-0187', 'Riya Verma', '9826012345', 'riya.verma@mit.edu.in', '2009-06-14', %s, %s, 'enrolled', now()) RETURNING id",
+        (org_id, programme["id"], intake["id"]),
+    ).fetchone()
+    student = conn.execute(
+        "INSERT INTO student (organization_id, student_no, user_id, application_id, full_name, date_of_birth, email, mobile, "
+        "guardian_name, guardian_mobile, guardian_email, programme_id, intake_id, section_id) "
+        "VALUES (%s, 'STU-2026-0001', %s, %s, 'Riya Verma', '2009-06-14', 'riya.verma@mit.edu.in', '9826012345', "
+        "'Sanjay Kumar Verma', '9826098765', 'sanjay.verma@mit.edu.in', %s, %s, %s) RETURNING id",
+        (org_id, student_user["id"], app_row["id"], programme["id"], intake["id"], section["id"]),
+    ).fetchone()
+    plan = conn.execute(
+        "INSERT INTO fee_plan (organization_id, application_id, student_id, fee_structure_id, name, currency, total_paise, fee_heads, scholarship_paise) "
+        "VALUES (%s, %s, %s, %s, %s, 'INR', %s, %s::jsonb, %s) RETURNING id",
+        (
+            org_id, app_row["id"], student["id"], fee_structure["id"], fee_structure["name"],
+            fee_structure["total_paise"], json.dumps(fee_structure["fee_heads"] or []), 480000,
+        ),
+    ).fetchone()
+    for item in fee_structure["instalments"] or []:
+        conn.execute(
+            "INSERT INTO fee_plan_instalment (organization_id, fee_plan_id, sequence, label, amount_paise, due_on) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (org_id, plan["id"], item["sequence"], item["label"], item["amount_paise"],
+             date.today() + __import__("datetime").timedelta(days=int(item.get("due_after_days", 0)) + 14)),
+        )
+    guardian = conn.execute(
+        "INSERT INTO guardian (organization_id, full_name, mobile, email, user_id) "
+        "VALUES (%s, 'Sanjay Kumar Verma', '9826098765', 'sanjay.verma@mit.edu.in', %s) "
+        "ON CONFLICT (organization_id, mobile) DO UPDATE SET full_name = EXCLUDED.full_name RETURNING id",
+        (org_id, guardian_user["id"]),
+    ).fetchone()
+    link = conn.execute(
+        "INSERT INTO guardian_link (organization_id, student_id, guardian_id, status, verified_at, verified_by) "
+        "VALUES (%s, %s, %s, 'verified', now(), %s) RETURNING id",
+        (org_id, student["id"], guardian["id"], approved_by),
+    ).fetchone()
+    for topic, granted in (("fees", True), ("timetable", True), ("attendance", False), ("general", False)):
+        conn.execute(
+            "INSERT INTO guardian_consent (organization_id, link_id, topic, granted, note) "
+            "VALUES (%s, %s, %s, %s, 'Seeded for the demo')",
+            (org_id, link["id"], topic, granted),
+        )
+    created += 4
+    return created
+
+
 def run() -> None:
     with connection() as conn:
         org = conn.execute(
@@ -502,11 +623,13 @@ def run() -> None:
         masters_created = _seed_masters(conn, org["id"])
         faculty_created = _seed_faculty(conn, org["id"])
         timetable_created = _seed_timetable(conn, org["id"])
+        parentconnect_created = _seed_parentconnect(conn, org["id"])
     print(f"organization ready: {ORG['name']}")
     print(f"users created: {created}")
     print(f"master rows created: {masters_created}")
     print(f"faculty rows created: {faculty_created}")
     print(f"timetable rows created: {timetable_created}")
+    print(f"parentconnect rows created: {parentconnect_created}")
     if created:
         print(f"demo password for all users: {DEFAULT_PASSWORD}")
 

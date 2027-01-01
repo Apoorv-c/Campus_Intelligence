@@ -16,6 +16,7 @@ from .faculty import router as faculty_router
 from .finance import router as finance_router
 from .masters import router as masters_router
 from .middleware import add_request_id
+from .parentconnect import router as parentconnect_router
 from .public import router as public_router
 from .timetable import jobs_router as timetable_jobs_router, router as timetable_router
 from .users import router as users_router
@@ -60,6 +61,7 @@ app.include_router(finance_router, prefix="/api/v1")
 app.include_router(faculty_router, prefix="/api/v1")
 app.include_router(timetable_router, prefix="/api/v1")
 app.include_router(timetable_jobs_router, prefix="/api/v1")
+app.include_router(parentconnect_router, prefix="/api/v1")
 
 
 @app.get("/")

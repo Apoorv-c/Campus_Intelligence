@@ -38,6 +38,7 @@ def org():
             for role in (
                 "admissions_officer", "registrar", "accounts_officer", "finance_head",
                 "head_of_department", "teacher", "system_administrator", "timetable_coordinator",
+                "guardian", "student",
             ):
                 email = f"{role}.{key}.{suffix}@test.local"
                 u = conn.execute(
@@ -56,6 +57,17 @@ def org():
     with owner_conn() as conn:
         conn.execute("DELETE FROM ai_call WHERE organization_id = ANY(%s)", (ids,))
         for table in (
+            "email_catcher",
+            "conversation_message",
+            "conversation",
+            "guardian_task",
+            "notice_delivery",
+            "notice",
+            "notice_template",
+            "guardian_consent",
+            "guardian_link",
+            "guardian",
+            "notice_topic",
             "timetable_job",
             "meeting_slot",
             "meeting",

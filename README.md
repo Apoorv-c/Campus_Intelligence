@@ -166,6 +166,29 @@ All demo users use the password `Campus@123`. The organization is Malwa Institut
 | GET | `/api/v1/timetables/me/timetable.ics`, `.pdf` | Teacher | Own published timetable as ICS or PDF |
 | POST | `/api/v1/timetables/sections/{id}/capacity-check` | Coordinator | Section size against the largest room: numbers and shortfall |
 | GET | `/api/v1/jobs/{id}` | read | Timetable job result (generate or repair) |
+| GET | `/api/v1/parentconnect/topics` | staff with `admissions.read` | Notice topics (legal duty on urgent safety) |
+| GET, POST | `/api/v1/parentconnect/guardians` | staff read / Admissions Officer | Guardians with links and consent, open contact tasks; add a guardian (409 duplicate mobile) |
+| POST | `/api/v1/parentconnect/guardians/{id}/block` | Admissions Officer | Wrong number: stop all messages, cancel waiting deliveries and open a task |
+| POST | `/api/v1/parentconnect/tasks/{id}/done` | Admissions Officer | Close a guardian contact task |
+| GET | `/api/v1/parentconnect/students` | staff with `admissions.read` | Enrolled students for links and audiences |
+| POST | `/api/v1/parentconnect/links` | Admissions Officer | Link a guardian to a student (409 when the pair exists) |
+| POST | `/api/v1/parentconnect/links/{id}/verify`, `/revoke` | Admissions Officer | Verify or revoke a guardian link |
+| GET | `/api/v1/parentconnect/guardians/{id}/consents` | staff with `admissions.read` | Current consent per topic and the full history rows |
+| POST | `/api/v1/parentconnect/links/{id}/consents` | Admissions Officer | Record consent yes or no (append-only row) |
+| GET, POST | `/api/v1/parentconnect/templates` | staff read / Admissions Officer | Versioned templates; 422 when the text has amounts or long numbers |
+| POST | `/api/v1/parentconnect/templates/{id}/approve` | Registrar | Approve a template version and retire the old approved one |
+| POST | `/api/v1/parentconnect/notices` | Admissions Officer | Save a draft notice from an approved template (422 `TEMPLATE_NOT_APPROVED`) |
+| POST | `/api/v1/parentconnect/notices/{id}/preview` | staff with `admissions.read` | AC1 counts: to send, not sent, reasons, samples, approval need |
+| POST | `/api/v1/parentconnect/notices/{id}/send` | Admissions Officer | Queue deliveries; >100 or urgent go to `awaiting_approval` |
+| POST | `/api/v1/parentconnect/notices/{id}/approve` | Registrar | Approve and queue; 403 `SELF_APPROVAL` for the person who prepared it |
+| GET | `/api/v1/parentconnect/notices`, `/notices/{id}` | staff with `admissions.read` | Notice list and delivery report with masked contacts |
+| GET | `/api/v1/parentconnect/notices.csv` | staff with `admissions.read` | Delivery report CSV (masked contacts, export logged) |
+| GET, POST | `/api/v1/parentconnect/conversations` | staff read / Admissions Officer | Guardian replies by office with due time; reply to or close a conversation |
+| GET | `/api/v1/parentconnect/portal` | guardian (`portal.read_own`) | CI-S6 portal: child, fees, Pay instalment steps, receipts, timetable, messages, consent |
+| POST | `/api/v1/parentconnect/portal/consent`, `/language` | guardian | Change what I receive (new history row) or language |
+| POST | `/api/v1/parentconnect/portal/reply` | guardian | Reply up to 1,000 characters; goes to the right office with a due time |
+| GET | `/api/v1/parentconnect/portal/conversations`, `/{id}` | guardian | Own replies and answers (another guardian's id is 404) |
+| GET | `/api/v1/parentconnect/portal/receipts/{id}/pdf` | guardian | Open a fee receipt PDF for a linked student only |
 
 Errors always have the shape `{"error": {"code", "message", "fields", "request_id"}}`. The same request id is in the `X-Request-Id` header.
 
@@ -192,6 +215,8 @@ Errors always have the shape `{"error": {"code", "message", "fields", "request_i
 | `/faculty/me` | My workload: own load bar, teaching, qualifications, unavailable times, exceptions (Teacher) |
 | `/timetable` | TimeTable AI studio CI-S4: grid with days across, view by section, teacher or room, only conflicts, red edge on conflicts, conflict list with repair, generate, lock, possible moves, compare versions, submit, approve, publish, section ICS and PDF |
 | `/timetable/me` | My timetable: own meetings from the published version, with ICS and PDF download (Teacher) |
+| `/parentconnect` | ParentConnect staff: guardians and links, consent history, templates, notice preview with counts and reasons, send, approvals, deliveries, replies, CSV (Admissions Officer, Registrar) |
+| `/portal` | Guardian portal CI-S6: phone first, large text, one column. Child, fees with Pay instalment steps, Open receipt, messages, timetable, change what I receive, reply up to 1,000 characters (Guardian) |
 
 The web server passes `/api/...` to the API on port 8000, so the session cookie works from the browser.
 
@@ -221,19 +246,23 @@ api/            FastAPI app
   app/faculty.py     Faculty Intelligence: terms, workload board, proposals, assignments, exceptions, qualifications
   app/timetable_engine.py  pure TimeTable rules: hard checker, soft penalty, capacity check, solver, repair
   app/timetable.py   TimeTable AI: versions, generate, repair, move, lock, compare, submit, approve, publish, ICS/PDF, events
+  app/parentconnect_engine.py  pure ParentConnect rules: recipient reasons, quiet hours, weekly limit, least-info text check, masks
+  app/mail.py        email adapter: local mail catcher table `email_catcher`; `MAIL_PROVIDER=down` simulates an outage
+  app/parentconnect.py  ParentConnect: guardians, links, consent, templates, notices, worker, conversations, guardian portal
   app/mock_bank.py   mock bank statement and truth file generator (PRD 16.1)
   app/pdf_tools.py   small one-page PDF writer for receipts
   app/public.py      public enquiry form routes (no login)
   app/workers.py     offer expiry worker (every 5 minutes, also inside the API process)
   app/storage.py     private local document storage (api/storage, not in git)
   tests/             pytest tests
-db/migrations/  SQL migrations (0001 baseline, 0002 foundation, 0003 masters, 0004 ai, 0005 admissions, 0006 finance, 0007 faculty, 0008 timetable, 0009 timetable scope)
+db/migrations/  SQL migrations (0001 baseline, 0002 foundation, 0003 masters, 0004 ai, 0005 admissions, 0006 finance, 0007 faculty, 0008 timetable, 0009 timetable scope, 0010 parentconnect)
 web/            Next.js app
   src/lib/api.ts         fetch helper with one error type
   src/lib/admissions.ts  admissions types, labels and document upload helper
   src/lib/finance.ts     finance types, rupee format and matching helpers
   src/lib/faculty.ts     faculty types, load helpers and error text
   src/lib/timetable.ts   timetable types, status labels and error text
+  src/lib/parentconnect.ts  parentconnect types, labels, date and rupee helpers
   src/lib/masters.ts     form and table layout for the seven master kinds
   src/lib/roles.ts       role names and rupee format
   src/app/login          sign in
@@ -244,6 +273,8 @@ web/            Next.js app
   src/app/(app)/finance     matching CI-S3, student ledger, approvals CI-S13
   src/app/(app)/faculty     workload board CI-S5, my workload (teacher)
   src/app/(app)/timetable   timetable studio CI-S4, my timetable (teacher)
+  src/app/(app)/parentconnect  ParentConnect staff screen
+  src/app/(app)/portal     guardian portal CI-S6
 docs/decisions/ Decision notes (PRD Section 19)
 CHECKPOINTS.md  Build plan and day estimate
 ```
@@ -261,6 +292,7 @@ cd api && .venv/Scripts/python -m pytest        # API tests
 cd api && .venv/Scripts/python -m app.workers --once   # release expired seat holds now (the API also runs this every 5 minutes)
 cd api && .venv/Scripts/python -m app.mock_bank --out sample_data   # demo bank statement CSV (+ truth file in sample_data/truth)
 cd api && .venv/Scripts/python -m app.timetable    # handle pending student_enrolled events (capacity check per section)
+cd api && .venv/Scripts/python -m app.parentconnect --once   # send due ParentConnect emails now (worker loop: omit --once)
 ```
 
 ## Admissions settings (`.env`)
@@ -297,6 +329,21 @@ Try it as Manoj Patel (TimeTable Coordinator):
 3. Select the conflict and press **Repair selected** — a new draft v5 is made with groups B1 and B2 of 17 students each, 0 hard conflicts and 2 changed meetings (Dr. Kulkarni keeps B1, Arjun Rao takes B2).
 4. Press **Submit** — "Version 5 submitted. 0 hard conflicts, 2 meetings changed".
 5. Sign in as Dr. Alok Trivedi (Registrar) and **Approve**, then **Publish**. Teachers now see v5 on `/timetable/me` with ICS and PDF.
+
+## ParentConnect demo data (after `python -m app.seed`)
+
+The seed adds six topics, six approved English templates (least-information text: no amounts), guardian **Sanjay Kumar Verma** (`sanjay.verma@mit.edu.in`) linked and verified to **Riya Verma** (`riya.verma@mit.edu.in`, BCA Section A) with a fee plan (₹57,200) and consent for fees and timetable.
+
+Try it as Ritu Saxena (Admissions Officer) on `/parentconnect`:
+
+1. Pick a topic and approved template, choose a student or section, then **Save draft and preview**. The preview shows to send, not sent, reasons (for example link not verified, consent missing) and the message text.
+2. Press **Send notice**. Normal messages queued in quiet hours (20:00 to 08:00) go out at 08:00 next morning.
+3. Sign in as Sanjay Kumar Verma and open `/portal` on a phone: fees with **Pay instalment** steps, **Open receipt**, messages, timetable, **What I receive** toggles, reply box up to 1,000 characters.
+4. An urgent notice, or a notice to more than 100 guardians, waits for Dr. Alok Trivedi (Registrar) to approve on the same screen.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `MAIL_PROVIDER` | `catcher` | `catcher` writes emails to the `email_catcher` table; `down` simulates an outage so deliveries show `email_delayed` and retry |
 
 ## Finance settings (`.env`)
 
@@ -335,7 +382,7 @@ to type the values by hand.
 - [x] Checkpoint 5 — Campus Finance
 - [x] Checkpoint 6 — Faculty Intelligence
 - [x] Checkpoint 7 — TimeTable AI
-- [ ] Checkpoint 8 — ParentConnect
+- [x] Checkpoint 8 — ParentConnect
 - [ ] Checkpoint 9 — Overview, reports, workers
 - [ ] Checkpoint 10 — Testing and hardening
 
