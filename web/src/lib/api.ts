@@ -30,6 +30,7 @@ type Options = {
   raw?: string;
   contentType?: string;
   version?: number;
+  headers?: Record<string, string>;
 };
 
 export async function api<T>(path: string, options: Options = {}): Promise<T> {
@@ -37,6 +38,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (options.raw !== undefined) headers["Content-Type"] = options.contentType ?? "text/csv";
   if (options.version !== undefined) headers["If-Match"] = `"${options.version}"`;
+  if (options.headers) Object.assign(headers, options.headers);
 
   let res: Response;
   try {

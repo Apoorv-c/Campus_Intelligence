@@ -148,6 +148,24 @@ All demo users use the password `Campus@123`. The organization is Malwa Institut
 | GET, POST | `/api/v1/faculty/load-exceptions` | Head of Department | List or request a load exception with a reason and an end date |
 | POST | `/api/v1/faculty/load-exceptions/{id}/decision` | Head of Department | Approve or reject an exception; an expired date gets 422 `END_DATE_PASSED` |
 | GET | `/api/v1/faculty/me?term_id=...` | Teacher | Own load, assignments, qualifications and exceptions only |
+| GET | `/api/v1/timetables/terms` | roles with `timetable.read`, `approve` or `publish` | Terms for the timetable studio |
+| GET, POST | `/api/v1/timetables/versions` | read / Coordinator | List versions of a term, or make a new draft (copies the latest or a chosen version) |
+| GET | `/api/v1/timetables/versions/{id}` | read | Version CI-S4 view: meetings, conflicts, soft penalty, slots, rooms, sections, teachers |
+| POST | `/api/v1/timetables/versions/{id}/generate` | Coordinator | Quick capacity check first (422 `NOT_SOLVABLE`), then the solver; keeps locked meetings |
+| POST | `/api/v1/timetables/versions/{id}/check` | read | Run the hard rule checker and store the conflicts |
+| POST | `/api/v1/timetables/versions/{id}/repairs` | Coordinator | Repair selected conflicts (`Idempotency-Key` header); 202 with job result and a new draft version; 422 `NOT_SOLVABLE` |
+| POST | `/api/v1/timetables/meetings/{id}/move` | Coordinator | Manual move (`If-Match`); 422 `HARD_RULE` with the reason, 409 `MEETING_LOCKED` |
+| POST | `/api/v1/timetables/meetings/{id}/lock` | Coordinator | Lock or unlock a meeting (`If-Match`) |
+| GET | `/api/v1/timetables/meetings/{id}/options` | read | Free cells for a manual move |
+| POST | `/api/v1/timetables/versions/{id}/submit` | Coordinator | Submit a draft with 0 hard conflicts; 422 `HARD_CONFLICTS` otherwise |
+| POST | `/api/v1/timetables/versions/{id}/approve` | Registrar | Approve a submitted version; 403 `SELF_APPROVAL` for the submitter |
+| POST | `/api/v1/timetables/versions/{id}/publish` | Registrar | Publish an approved version; the old published version is archived |
+| GET | `/api/v1/timetables/versions/{id}/compare?other=...` | read | Added, removed and changed meetings between two versions |
+| GET | `/api/v1/timetables/versions/{id}/sections/{section_id}/timetable.ics`, `.pdf` | read | Calendar file and one-page PDF for one section |
+| GET | `/api/v1/timetables/me` | Teacher | Own published timetable only; "No published timetable yet." when none |
+| GET | `/api/v1/timetables/me/timetable.ics`, `.pdf` | Teacher | Own published timetable as ICS or PDF |
+| POST | `/api/v1/timetables/sections/{id}/capacity-check` | Coordinator | Section size against the largest room: numbers and shortfall |
+| GET | `/api/v1/jobs/{id}` | read | Timetable job result (generate or repair) |
 
 Errors always have the shape `{"error": {"code", "message", "fields", "request_id"}}`. The same request id is in the `X-Request-Id` header.
 
@@ -172,6 +190,8 @@ Errors always have the shape `{"error": {"code", "message", "fields", "request_i
 | `/finance/approvals` | Finance approvals CI-S13: refund and waiver decisions (Finance Head) |
 | `/faculty` | Workload board CI-S5: load bars with limit line, open groups, two proposals, exceptions, CSV export (Head of Department) |
 | `/faculty/me` | My workload: own load bar, teaching, qualifications, unavailable times, exceptions (Teacher) |
+| `/timetable` | TimeTable AI studio CI-S4: grid with days across, view by section, teacher or room, only conflicts, red edge on conflicts, conflict list with repair, generate, lock, possible moves, compare versions, submit, approve, publish, section ICS and PDF |
+| `/timetable/me` | My timetable: own meetings from the published version, with ICS and PDF download (Teacher) |
 
 The web server passes `/api/...` to the API on port 8000, so the session cookie works from the browser.
 
@@ -199,18 +219,21 @@ api/            FastAPI app
   app/admissions.py  Admissions Desk: enquiry, application, checklist, documents, rules, offer, seats, fee plan
   app/finance.py     Campus Finance: statement import, match-1.2, allocation, reversal, receipts, ledger, approvals
   app/faculty.py     Faculty Intelligence: terms, workload board, proposals, assignments, exceptions, qualifications
+  app/timetable_engine.py  pure TimeTable rules: hard checker, soft penalty, capacity check, solver, repair
+  app/timetable.py   TimeTable AI: versions, generate, repair, move, lock, compare, submit, approve, publish, ICS/PDF, events
   app/mock_bank.py   mock bank statement and truth file generator (PRD 16.1)
   app/pdf_tools.py   small one-page PDF writer for receipts
   app/public.py      public enquiry form routes (no login)
   app/workers.py     offer expiry worker (every 5 minutes, also inside the API process)
   app/storage.py     private local document storage (api/storage, not in git)
   tests/             pytest tests
-db/migrations/  SQL migrations (0001 baseline, 0002 foundation, 0003 masters, 0004 ai, 0005 admissions, 0006 finance, 0007 faculty)
+db/migrations/  SQL migrations (0001 baseline, 0002 foundation, 0003 masters, 0004 ai, 0005 admissions, 0006 finance, 0007 faculty, 0008 timetable, 0009 timetable scope)
 web/            Next.js app
   src/lib/api.ts         fetch helper with one error type
   src/lib/admissions.ts  admissions types, labels and document upload helper
   src/lib/finance.ts     finance types, rupee format and matching helpers
   src/lib/faculty.ts     faculty types, load helpers and error text
+  src/lib/timetable.ts   timetable types, status labels and error text
   src/lib/masters.ts     form and table layout for the seven master kinds
   src/lib/roles.ts       role names and rupee format
   src/app/login          sign in
@@ -220,6 +243,7 @@ web/            Next.js app
   src/app/(app)/admissions  board CI-S9, application CI-S2, eligibility rules
   src/app/(app)/finance     matching CI-S3, student ledger, approvals CI-S13
   src/app/(app)/faculty     workload board CI-S5, my workload (teacher)
+  src/app/(app)/timetable   timetable studio CI-S4, my timetable (teacher)
 docs/decisions/ Decision notes (PRD Section 19)
 CHECKPOINTS.md  Build plan and day estimate
 ```
@@ -236,6 +260,7 @@ cd api && .venv/Scripts/python -m app.seed      # create demo organization, role
 cd api && .venv/Scripts/python -m pytest        # API tests
 cd api && .venv/Scripts/python -m app.workers --once   # release expired seat holds now (the API also runs this every 5 minutes)
 cd api && .venv/Scripts/python -m app.mock_bank --out sample_data   # demo bank statement CSV (+ truth file in sample_data/truth)
+cd api && .venv/Scripts/python -m app.timetable    # handle pending student_enrolled events (capacity check per section)
 ```
 
 ## Admissions settings (`.env`)
@@ -260,6 +285,18 @@ The seed adds the term **January 2027** (4 January to 15 May 2027) for the Compu
 - Open groups: BCA-104 Databases, Section B, groups B1 and B2, 2 hours each.
 
 The HOD (Dr. Meera Iyer) is linked to the Computer Applications department. The teacher user (neha.kulkarni@mit.edu.in) is linked to T001. Add BCA-105 Cloud Basics as an open group to see the "Nobody is qualified for Cloud Basics" gap.
+
+## Timetable demo data (after `python -m app.seed`)
+
+The seed adds rooms **Lab 2** (30 seats, lab) and sets BCA Section B to **34 students**. For the January 2027 term it adds 30 time slots (Monday to Friday, six periods, lunch gap after period 3), course requirements (BCA-104 Databases: 2 h theory + 2 h lab in one block), a published version **3** and a draft version **4** (copy of 3). Both have exactly one conflict: **ROOM_CAPACITY** — "Section B has 34 students. Lab 2 has 30 seats."
+
+Try it as Manoj Patel (TimeTable Coordinator):
+
+1. Open `/timetable`, choose v4 (draft). The grid shows the red edge on the BCA-104 lab block for Section B.
+2. Press **Generate** — the API stops before the algorithm with "Laboratory hours needed: 34. Available: 30." (422 `NOT_SOLVABLE`).
+3. Select the conflict and press **Repair selected** — a new draft v5 is made with groups B1 and B2 of 17 students each, 0 hard conflicts and 2 changed meetings (Dr. Kulkarni keeps B1, Arjun Rao takes B2).
+4. Press **Submit** — "Version 5 submitted. 0 hard conflicts, 2 meetings changed".
+5. Sign in as Dr. Alok Trivedi (Registrar) and **Approve**, then **Publish**. Teachers now see v5 on `/timetable/me` with ICS and PDF.
 
 ## Finance settings (`.env`)
 
@@ -297,7 +334,7 @@ to type the values by hand.
 - [x] Checkpoint 4 — Admissions Desk
 - [x] Checkpoint 5 — Campus Finance
 - [x] Checkpoint 6 — Faculty Intelligence
-- [ ] Checkpoint 7 — TimeTable AI
+- [x] Checkpoint 7 — TimeTable AI
 - [ ] Checkpoint 8 — ParentConnect
 - [ ] Checkpoint 9 — Overview, reports, workers
 - [ ] Checkpoint 10 — Testing and hardening

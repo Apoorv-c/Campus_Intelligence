@@ -47,8 +47,29 @@ ROOMS = [
     ("R-101", "Classroom 101", 40, "classroom"),
     ("R-102", "Classroom 102", 40, "classroom"),
     ("LAB-1", "Computer Lab 1", 30, "lab"),
+    ("LAB-2", "Lab 2", 30, "lab"),
     ("SEM-1", "Seminar Hall", 80, "seminar"),
 ]
+
+# Timetable (PRD 6.2): days Monday to Friday, six periods, lunch gap after period 3.
+TIMETABLE_SLOTS = [
+    (1, "09:00", "10:00"),
+    (2, "10:00", "11:00"),
+    (3, "11:00", "12:00"),
+    (4, "13:00", "14:00"),
+    (5, "14:00", "15:00"),
+    (6, "15:00", "16:00"),
+]
+# course code -> (kind, weekly hours, session hours, room kind)
+COURSE_REQUIREMENTS = {
+    "BCA-101": [("theory", 4, 1, "classroom")],
+    "BCA-102": [("theory", 3, 1, "classroom")],
+    "BCA-103": [("theory", 2, 1, "classroom")],
+    "BCA-104": [("theory", 2, 1, "classroom"), ("lab", 2, 2, "lab")],
+    "BCA-105": [("theory", 3, 1, "classroom")],
+    "BBA-101": [("theory", 4, 1, "classroom")],
+    "BBA-102": [("theory", 3, 1, "classroom")],
+}
 
 TEACHERS = [
     ("T001", "Dr. Neha Kulkarni", "neha.kulkarni@mit.edu.in", "Computer Applications", 18),
@@ -353,6 +374,108 @@ def _seed_faculty(conn, org_id) -> int:
     return created
 
 
+def _seed_timetable(conn, org_id) -> int:
+    """PRD 6.2 demo: slots, course requirements, published version 3 and draft version 4.
+
+    Section B has 34 students and the largest lab has 30 seats, so version 3
+    (published) and version 4 (draft) both show one ROOM_CAPACITY conflict.
+    """
+    from .timetable_engine import check_hard_rules, generate_schedule
+    from .timetable import _insert_meeting, _meeting_dicts, _planned_from_assignments, _snapshot
+
+    created = 0
+    # Lab 2 (30 seats): section B of BCA has 34 students (PRD AC1 demo).
+    for code, name, capacity, kind in ROOMS:
+        created += conn.execute(
+            "INSERT INTO room (organization_id, code, name, capacity, kind) VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT (organization_id, code) DO NOTHING",
+            (org_id, code, name, capacity, kind),
+        ).rowcount
+    conn.execute(
+        """
+        UPDATE section s SET capacity = 34
+        FROM intake i JOIN programme p ON p.id = i.programme_id
+        WHERE s.intake_id = i.id AND s.organization_id = %s AND s.name = 'B' AND s.capacity = 30
+          AND p.code = 'BCA' AND i.name = '2026-27 Odd Semester'
+        """,
+        (org_id,),
+    )
+
+    for day_of_week, day_name in enumerate(("Monday", "Tuesday", "Wednesday", "Thursday", "Friday"), start=1):
+        for period, start_time, end_time in TIMETABLE_SLOTS:
+            created += conn.execute(
+                "INSERT INTO time_slot (organization_id, day_of_week, day_name, period, start_time, end_time) "
+                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (organization_id, day_of_week, period) DO NOTHING",
+                (org_id, day_of_week, day_name, period, start_time, end_time),
+            ).rowcount
+
+    courses = {
+        str(r["code"]): r["id"]
+        for r in conn.execute("SELECT id, code FROM course WHERE organization_id = %s", (org_id,)).fetchall()
+    }
+    for course_code, reqs in COURSE_REQUIREMENTS.items():
+        course_id = courses.get(course_code)
+        if course_id is None:
+            continue
+        for kind, weekly, session, room_kind in reqs:
+            created += conn.execute(
+                "INSERT INTO course_requirement (organization_id, course_id, kind, weekly_hours, session_hours, room_kind) "
+                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (course_id, kind) DO NOTHING",
+                (org_id, course_id, kind, weekly, session, room_kind),
+            ).rowcount
+
+    term = conn.execute(
+        "SELECT id FROM academic_term WHERE organization_id = %s AND name = %s", (org_id, FACULTY_TERM[0])
+    ).fetchone()
+    if term is None:
+        return created
+    has_version = conn.execute(
+        "SELECT 1 FROM timetable_version WHERE organization_id = %s AND term_id = %s LIMIT 1", (org_id, term["id"])
+    ).fetchone()
+    if has_version is not None:
+        return created
+
+    snap = _snapshot(conn, org_id, str(term["id"]))
+    planned = _planned_from_assignments(conn, snap, str(term["id"]))
+    if not planned:
+        return created
+    result = generate_schedule(planned, snap, locked=[], reference=None)
+    if result["unplaced"]:
+        return created
+
+    registrar = conn.execute("SELECT id FROM app_user WHERE email = %s", ("alok.trivedi@mit.edu.in",)).fetchone()
+    published_by = registrar["id"] if registrar else None
+    publisher = conn.execute("SELECT id FROM app_user WHERE email = %s", ("manoj.patel@mit.edu.in",)).fetchone()
+    coordinator = publisher["id"] if publisher else None
+    v3 = conn.execute(
+        "INSERT INTO timetable_version (organization_id, term_id, version_no, status, submitted_by, submitted_at, "
+        "approved_by, approved_at, published_by, published_at, created_by, updated_by) "
+        "VALUES (%s, %s, 3, 'published', %s, now() - interval '2 days', %s, now() - interval '1 day', %s, now(), %s, %s) RETURNING id",
+        (org_id, term["id"], coordinator, published_by, published_by, coordinator, coordinator),
+    ).fetchone()
+    for m in result["meetings"]:
+        _insert_meeting(conn, org_id, str(v3["id"]), m, coordinator)
+    saved = _meeting_dicts(conn, org_id, str(v3["id"]))
+    conflicts = check_hard_rules(saved, snap)
+    conn.execute(
+        "UPDATE timetable_version SET conflicts = %s::jsonb WHERE id = %s",
+        (json.dumps(conflicts, default=str), v3["id"]),
+    )
+    v4 = conn.execute(
+        "INSERT INTO timetable_version (organization_id, term_id, version_no, status, parent_version_id, created_by, updated_by) "
+        "VALUES (%s, %s, 4, 'draft', %s, %s, %s) RETURNING id",
+        (org_id, term["id"], v3["id"], coordinator, coordinator),
+    ).fetchone()
+    for m in saved:
+        _insert_meeting(conn, org_id, str(v4["id"]), m, coordinator)
+    conn.execute(
+        "UPDATE timetable_version SET conflicts = %s::jsonb WHERE id = %s",
+        (json.dumps(conflicts, default=str), v4["id"]),
+    )
+    created += 2
+    return created
+
+
 def run() -> None:
     with connection() as conn:
         org = conn.execute(
@@ -378,10 +501,12 @@ def run() -> None:
             created += 1
         masters_created = _seed_masters(conn, org["id"])
         faculty_created = _seed_faculty(conn, org["id"])
+        timetable_created = _seed_timetable(conn, org["id"])
     print(f"organization ready: {ORG['name']}")
     print(f"users created: {created}")
     print(f"master rows created: {masters_created}")
     print(f"faculty rows created: {faculty_created}")
+    print(f"timetable rows created: {timetable_created}")
     if created:
         print(f"demo password for all users: {DEFAULT_PASSWORD}")
 

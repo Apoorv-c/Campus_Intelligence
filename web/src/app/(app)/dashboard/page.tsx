@@ -50,6 +50,24 @@ const CARDS = [
     permission: "workload.read_own",
   },
   {
+    href: "/timetable",
+    title: "TimeTable AI",
+    text: "Timetable versions, grid with red edge for conflicts, repair with split group proposal, lock, compare, submit, approve and publish.",
+    permission: "timetable.read",
+  },
+  {
+    href: "/timetable",
+    title: "Timetable approvals",
+    text: "Approve a submitted version and publish it. Only the registrar publishes.",
+    permission: "timetable.approve",
+  },
+  {
+    href: "/timetable/me",
+    title: "My timetable",
+    text: "Your meetings from the published timetable, with ICS and PDF download.",
+    permission: "timetable.read_own",
+  },
+  {
     href: "/ai",
     title: "AI helpers",
     text: "Document Reader, Notice Writer and Reply Sorter. They suggest only, and you can type the values by hand.",

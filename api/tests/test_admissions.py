@@ -10,7 +10,7 @@ event, duplicates and merge, CSV export, board, permissions, RLS.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import psycopg
 import pytest
@@ -299,7 +299,7 @@ def test_enquiry_converts_to_application_with_checklist(client, org):
     )
     assert converted.status_code == 201, converted.text
     detail = converted.json()
-    assert detail["item"]["application_no"].startswith("APP-2026-")
+    assert detail["item"]["application_no"].startswith(f"APP-{date.today().year}-")
     assert detail["item"]["status"] == "submitted"
     assert detail["item"]["enquiry_id"] == enquiry["id"]
     kinds = {d["kind"]: d["status"] for d in detail["documents"]}

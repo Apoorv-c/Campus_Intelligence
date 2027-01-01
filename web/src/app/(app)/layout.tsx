@@ -68,6 +68,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { href: "/finance/approvals", label: "Finance approvals", show: can("finance.read") },
     { href: "/faculty", label: "Faculty", show: can("faculty.read") },
     { href: "/faculty/me", label: "My workload", show: can("workload.read_own") },
+    {
+      href: "/timetable",
+      label: "Timetable",
+      show: can("timetable.read") || can("timetable.approve") || can("timetable.publish"),
+    },
+    { href: "/timetable/me", label: "My timetable", show: can("timetable.read_own") },
     { href: "/ai", label: "AI helpers", show: can("ai.use") },
     { href: "/admin/users", label: "Users", show: can("admin.users") },
     { href: "/admin/masters", label: "Masters", show: can("masters.read") },
@@ -99,7 +105,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             const active =
               item.href === "/faculty"
                 ? pathname === "/faculty" || (pathname.startsWith("/faculty/") && !pathname.startsWith("/faculty/me"))
-                : pathname === item.href || pathname.startsWith(`${item.href}/`);
+                : item.href === "/timetable"
+                  ? pathname === "/timetable" || (pathname.startsWith("/timetable/") && !pathname.startsWith("/timetable/me"))
+                  : pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
               <Link
                 key={item.href}
