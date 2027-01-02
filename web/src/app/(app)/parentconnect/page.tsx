@@ -47,6 +47,7 @@ export default function ParentConnectPage() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [openNotice, setOpenNotice] = useState<{ notice: Notice; deliveries: Delivery[] } | null>(null);
 
@@ -97,6 +98,8 @@ export default function ParentConnectPage() {
       setError(null);
     } catch (err) {
       setError(errorText(err));
+    } finally {
+      setLoaded(true);
     }
   }, []);
 
@@ -188,6 +191,7 @@ export default function ParentConnectPage() {
           {error}
         </p>
       ) : null}
+      {!loaded && !error ? <p className="text-sm text-slate-600">Loading ParentConnect...</p> : null}
       {flash ? (
         <p role="status" className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
           {flash}
@@ -571,6 +575,9 @@ export default function ParentConnectPage() {
           ) : null}
 
           <ul className="space-y-2">
+            {guardians.length === 0 ? (
+              <li className="text-slate-600">No guardian yet. Add one with the form above.</li>
+            ) : null}
             {guardians.map((g) => (
               <li key={g.id} className="rounded-md border border-slate-200 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -737,6 +744,9 @@ export default function ParentConnectPage() {
             Save draft template
           </button>
           <ul className="space-y-1">
+            {templates.length === 0 ? (
+              <li className="text-slate-600">No template yet. Save a draft template above.</li>
+            ) : null}
             {templates.map((tpl) => (
               <li key={tpl.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 p-2">
                 <div>

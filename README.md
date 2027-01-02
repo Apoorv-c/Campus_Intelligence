@@ -165,7 +165,10 @@ All demo users use the password `Campus@123`. The organization is Malwa Institut
 | GET | `/api/v1/timetables/me` | Teacher | Own published timetable only; "No published timetable yet." when none |
 | GET | `/api/v1/timetables/me/timetable.ics`, `.pdf` | Teacher | Own published timetable as ICS or PDF |
 | POST | `/api/v1/timetables/sections/{id}/capacity-check` | Coordinator | Section size against the largest room: numbers and shortfall |
-| GET | `/api/v1/jobs/{id}` | read | Timetable job result (generate or repair) |
+| GET | `/api/v1/jobs/{id}` | roles with timetable read/approve/publish, reports, admissions, finance or faculty read | Job polling: status, result or error of a job (generate or repair) |
+| GET | `/api/v1/overview` | roles with `reports.read` | CI-S1: pipeline counts by stage, Stuck list with age and owner, pending approvals with a direct approve action for simple items, outbox counts |
+| GET | `/api/v1/reports/admissions-funnel`, `.csv` | roles with `reports.read` | Admissions funnel (enquiry → submitted → recommended → offered → accepted → enrolled), by programme, CSV export (logged) |
+| GET | `/api/v1/reports/collection`, `.csv` | roles with `reports.read` | Fee collection: demand, collected, waived, outstanding, by programme, by instalment, by month, CSV export (logged) |
 | GET | `/api/v1/parentconnect/topics` | staff with `admissions.read` | Notice topics (legal duty on urgent safety) |
 | GET, POST | `/api/v1/parentconnect/guardians` | staff read / Admissions Officer | Guardians with links and consent, open contact tasks; add a guardian (409 duplicate mobile) |
 | POST | `/api/v1/parentconnect/guardians/{id}/block` | Admissions Officer | Wrong number: stop all messages, cancel waiting deliveries and open a task |
@@ -200,6 +203,8 @@ Errors always have the shape `{"error": {"code", "message", "fields", "request_i
 | `/login` | Sign in |
 | `/accept-invite?token=...` | Set a password from an invite link |
 | `/dashboard` | Home with the screens your role can open |
+| `/overview` | Registrar overview CI-S1: pipeline counts, Stuck list with age and owner, pending approvals with an Approve button for simple items, outbox counts |
+| `/reports` | Reports: admissions funnel and fee collection, with CSV export |
 | `/admissions` | Admissions Desk board CI-S9: stage counts, free seats, applications, enquiries, new application, CSV export |
 | `/admissions/application?id=...` | Application CI-S2: details, eligibility, checklist, documents, AI suggestion, offer, fee plan, student |
 | `/admissions/rules` | Eligibility rules: list, add or change (Registrar) |
@@ -252,6 +257,9 @@ api/            FastAPI app
   app/mock_bank.py   mock bank statement and truth file generator (PRD 16.1)
   app/pdf_tools.py   small one-page PDF writer for receipts
   app/public.py      public enquiry form routes (no login)
+  app/overview.py    registrar overview CI-S1 and reports (admissions funnel, fee collection, CSV export)
+  app/outbox.py      outbox worker: student_enrolled capacity check, retries, failed events (also inside the API process)
+  app/jobs.py        job polling endpoint GET /api/v1/jobs/{job_id}
   app/workers.py     offer expiry worker (every 5 minutes, also inside the API process)
   app/storage.py     private local document storage (api/storage, not in git)
   tests/             pytest tests
@@ -263,6 +271,7 @@ web/            Next.js app
   src/lib/faculty.ts     faculty types, load helpers and error text
   src/lib/timetable.ts   timetable types, status labels and error text
   src/lib/parentconnect.ts  parentconnect types, labels, date and rupee helpers
+  src/lib/overview.ts    overview and report types, age and error helpers
   src/lib/masters.ts     form and table layout for the seven master kinds
   src/lib/roles.ts       role names and rupee format
   src/app/login          sign in
@@ -275,6 +284,8 @@ web/            Next.js app
   src/app/(app)/timetable   timetable studio CI-S4, my timetable (teacher)
   src/app/(app)/parentconnect  ParentConnect staff screen
   src/app/(app)/portal     guardian portal CI-S6
+  src/app/(app)/overview   registrar overview CI-S1
+  src/app/(app)/reports    admissions funnel and fee collection reports
 docs/decisions/ Decision notes (PRD Section 19)
 CHECKPOINTS.md  Build plan and day estimate
 ```
@@ -293,6 +304,7 @@ cd api && .venv/Scripts/python -m app.workers --once   # release expired seat ho
 cd api && .venv/Scripts/python -m app.mock_bank --out sample_data   # demo bank statement CSV (+ truth file in sample_data/truth)
 cd api && .venv/Scripts/python -m app.timetable    # handle pending student_enrolled events (capacity check per section)
 cd api && .venv/Scripts/python -m app.parentconnect --once   # send due ParentConnect emails now (worker loop: omit --once)
+cd api && .venv/Scripts/python -m app.outbox --once   # process pending outbox events now (worker loop: omit --once; the API also runs this every 30 s)
 ```
 
 ## Admissions settings (`.env`)
@@ -345,6 +357,29 @@ Try it as Ritu Saxena (Admissions Officer) on `/parentconnect`:
 | --- | --- | --- |
 | `MAIL_PROVIDER` | `catcher` | `catcher` writes emails to the `email_catcher` table; `down` simulates an outage so deliveries show `email_delayed` and retry |
 
+## Overview, reports and worker settings (`.env`)
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `STUCK_AFTER_DAYS` | `2` | An item in the CI-S1 Stuck list when it waits longer than this many days |
+| `OUTBOX_INTERVAL_SECONDS` | `30` | How often the outbox worker runs inside the API process |
+| `OUTBOX_MAX_ATTEMPTS` | `5` | Tries before an outbox event is marked `failed` (with `last_error`) |
+| `WORKER_ENABLED` | `true` | Runs the offer expiry worker and the outbox worker inside the API process |
+
+## Case study seed (after `python -m app.seed`)
+
+The seed builds the whole Riya Verma story end to end with one command, and is safe to run again:
+
+- Enquiry **ENQ-2026-0001** → application **APP-2026-0187** → four documents verified → recommended → offer and seat hold → fee plan ₹57,200 = 28,600 + 14,300 + 14,300 → accepted → first instalment paid (payment `CASE-STUDY-001`, receipt `RCT-<year>-0001`, allocation) → student **STU-2026-0001** in BCA Section A.
+- Guardian Sanjay Kumar Verma linked and verified to Riya, consent rows for fees and timetable, ParentConnect topics and approved English templates.
+- Timetable: published version 3 and draft version 4 for January 2027.
+
+Try it as Dr. Alok Trivedi (Registrar):
+
+1. Open `/overview`. Stage counts show enrolled students. Anything waiting longer than `STUCK_AFTER_DAYS` appears in the Stuck list with its age and owner role.
+2. Pending approvals: an application that needs approval, a submitted timetable version or a notice waiting for approval gets an **Approve** button. The button calls the normal endpoint, so the audit log and the two-person rules still apply.
+3. Open `/reports`: the admissions funnel and the fee collection report. Both have an **Export CSV** link; every export is written to the audit log.
+
 ## Finance settings (`.env`)
 
 | Setting | Default | What it does |
@@ -383,7 +418,7 @@ to type the values by hand.
 - [x] Checkpoint 6 — Faculty Intelligence
 - [x] Checkpoint 7 — TimeTable AI
 - [x] Checkpoint 8 — ParentConnect
-- [ ] Checkpoint 9 — Overview, reports, workers
+- [x] Checkpoint 9 — Overview, reports, workers
 - [ ] Checkpoint 10 — Testing and hardening
 
 See `CHECKPOINTS.md` for the full plan.

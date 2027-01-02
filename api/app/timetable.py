@@ -54,7 +54,6 @@ from .timetable_engine import (
 from .versioning import check_version, parse_if_match
 
 router = APIRouter(prefix="/timetables")
-jobs_router = APIRouter()
 
 READ_PERMS = ("timetable.read", "timetable.approve", "timetable.publish")
 SLOT_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
@@ -1732,16 +1731,6 @@ def section_capacity_check(
     return result
 
 
-@jobs_router.get("/jobs/{job_id}")
-def get_job(job_id: str, user: CurrentUser = Depends(require_read())) -> dict:
-    jid = _uuid_path(job_id, "Job")
-    with app_connection(user.organization_id) as conn:
-        row = conn.execute("SELECT * FROM timetable_job WHERE id = %s", (jid,)).fetchone()
-        if row is None:
-            raise AppError(404, "NOT_FOUND", "Job not found.")
-        return _job_out(row)
-
-
 # ---------- student_enrolled event handler ----------
 
 
@@ -1756,12 +1745,80 @@ def _append_conflict(conn, version_id: str, entry: dict) -> None:
     )
 
 
-def process_enrollment_events(limit: int = 50) -> dict:
-    """Handle pending student_enrolled events: capacity check for that section only.
+def handle_student_enrolled(conn, row) -> dict:
+    """One student_enrolled event: capacity check for that section only.
 
     The check stores a conflict on the published version and opens a draft
     (copied from the published version) when no draft exists for the term.
     """
+    flagged = 0
+    drafts_created = 0
+    org_id = str(row["organization_id"])
+    payload = row["payload"] or {}
+    student_id = payload.get("student_id")
+    student = None
+    if student_id:
+        student = conn.execute(
+            "SELECT id, section_id FROM student WHERE id = %s AND organization_id = %s",
+            (str(student_id), org_id),
+        ).fetchone()
+    section_id = str(student["section_id"]) if student and student["section_id"] else None
+    if section_id:
+        result = _section_capacity(conn, org_id, section_id)
+        if result is not None and not result["ok"]:
+            flagged += 1
+            published = _published_for(conn, org_id)
+            if published is not None:
+                entry = {
+                    "id": f"SECTION_CAPACITY:{section_id}",
+                    "code": "ROOM_CAPACITY",
+                    "severity": "hard",
+                    "meeting_ids": [],
+                    "meeting_id": None,
+                    "section_id": section_id,
+                    "message": result["message"],
+                    "fix": "Add a larger room or split the group, then repair the timetable.",
+                    "source": "student_enrolled",
+                    "students": result["students"],
+                    "available": result.get("available"),
+                }
+                _append_conflict(conn, str(published["id"]), entry)
+                draft = conn.execute(
+                    "SELECT id FROM timetable_version WHERE term_id = %s AND status = 'draft' ORDER BY version_no DESC LIMIT 1",
+                    (published["term_id"],),
+                ).fetchone()
+                if draft is None:
+                    version_no = int(
+                        conn.execute(
+                            "SELECT COALESCE(max(version_no), 0) + 1 AS n FROM timetable_version WHERE term_id = %s",
+                            (published["term_id"],),
+                        ).fetchone()["n"]
+                    )
+                    new_row = conn.execute(
+                        "INSERT INTO timetable_version (organization_id, term_id, version_no, status, parent_version_id, conflicts) "
+                        "VALUES (%s, %s, %s, 'draft', %s, %s::jsonb) RETURNING id",
+                        (org_id, published["term_id"], version_no, published["id"], json.dumps([entry], default=str)),
+                    ).fetchone()
+                    _copy_version_meetings(conn, org_id, str(published["id"]), str(new_row["id"]))
+                    draft_id = str(new_row["id"])
+                    drafts_created += 1
+                else:
+                    draft_id = str(draft["id"])
+                    _append_conflict(conn, draft_id, entry)
+                conn.execute(
+                    "INSERT INTO audit_event (organization_id, actor_role, action, entity_type, entity_id, summary, data) "
+                    "VALUES (%s, 'system', 'timetable.capacity.flagged', 'section', %s, %s, %s::jsonb)",
+                    (
+                        org_id, section_id,
+                        f"student_enrolled: {result['message']}",
+                        json.dumps({"published_version_id": str(published["id"]), "draft_version_id": draft_id}),
+                    ),
+                )
+    return {"flagged": flagged, "drafts_created": drafts_created}
+
+
+def process_enrollment_events(limit: int = 50) -> dict:
+    """Handle pending student_enrolled events (same rules as the outbox worker)."""
     processed = 0
     flagged = 0
     drafts_created = 0
@@ -1772,67 +1829,10 @@ def process_enrollment_events(limit: int = 50) -> dict:
             (limit,),
         ).fetchall()
         for row in rows:
-            org_id = str(row["organization_id"])
-            payload = row["payload"] or {}
-            student_id = payload.get("student_id")
-            student = None
-            if student_id:
-                student = conn.execute(
-                    "SELECT id, section_id FROM student WHERE id = %s AND organization_id = %s",
-                    (str(student_id), org_id),
-                ).fetchone()
-            section_id = str(student["section_id"]) if student and student["section_id"] else None
-            if section_id:
-                result = _section_capacity(conn, org_id, section_id)
-                if result is not None and not result["ok"]:
-                    flagged += 1
-                    published = _published_for(conn, org_id)
-                    if published is not None:
-                        entry = {
-                            "id": f"SECTION_CAPACITY:{section_id}",
-                            "code": "ROOM_CAPACITY",
-                            "severity": "hard",
-                            "meeting_ids": [],
-                            "meeting_id": None,
-                            "section_id": section_id,
-                            "message": result["message"],
-                            "fix": "Add a larger room or split the group, then repair the timetable.",
-                            "source": "student_enrolled",
-                            "students": result["students"],
-                            "available": result.get("available"),
-                        }
-                        _append_conflict(conn, str(published["id"]), entry)
-                        draft = conn.execute(
-                            "SELECT id FROM timetable_version WHERE term_id = %s AND status = 'draft' ORDER BY version_no DESC LIMIT 1",
-                            (published["term_id"],),
-                        ).fetchone()
-                        if draft is None:
-                            version_no = int(
-                                conn.execute(
-                                    "SELECT COALESCE(max(version_no), 0) + 1 AS n FROM timetable_version WHERE term_id = %s",
-                                    (published["term_id"],),
-                                ).fetchone()["n"]
-                            )
-                            new_row = conn.execute(
-                                "INSERT INTO timetable_version (organization_id, term_id, version_no, status, parent_version_id, conflicts) "
-                                "VALUES (%s, %s, %s, 'draft', %s, %s::jsonb) RETURNING id",
-                                (org_id, published["term_id"], version_no, published["id"], json.dumps([entry], default=str)),
-                            ).fetchone()
-                            _copy_version_meetings(conn, org_id, str(published["id"]), str(new_row["id"]))
-                            draft_id = str(new_row["id"])
-                            drafts_created += 1
-                        else:
-                            draft_id = str(draft["id"])
-                            _append_conflict(conn, draft_id, entry)
-                        conn.execute(
-                            "INSERT INTO audit_event (organization_id, actor_role, action, entity_type, entity_id, summary, data) "
-                            "VALUES (%s, 'system', 'timetable.capacity.flagged', 'section', %s, %s, %s::jsonb)",
-                            (
-                                org_id, section_id,
-                                f"student_enrolled: {result['message']}",
-                                json.dumps({"published_version_id": str(published["id"]), "draft_version_id": draft_id}),
-                            ),
-                        )
+            result = handle_student_enrolled(conn, row)
+            if result["flagged"]:
+                flagged += 1
+            drafts_created += result["drafts_created"]
             conn.execute(
                 "UPDATE outbox_event SET status = 'processed', processed_at = now(), version = version + 1 WHERE id = %s",
                 (row["id"],),

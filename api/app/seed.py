@@ -501,8 +501,15 @@ PARENTCONNECT_TEMPLATES = [
 ]
 
 
-def _seed_parentconnect(conn, org_id) -> int:
-    """PRD 6.3 demo: topics, approved English templates and the Riya Verma guardian link."""
+def _seed_case_study(conn, org_id) -> int:
+    """PRD case study end to end: Riya Verma from enquiry to enrolled student.
+
+    Enquiry -> application -> verified documents -> recommended -> offer and
+    seat hold -> fee plan (₹57,200 = 28,600 + 14,300 + 14,300) -> accepted ->
+    first instalment paid (payment, allocation, receipt) -> student STU-2026-0001
+    in Section A -> guardian link and consent -> ParentConnect topics and
+    approved English templates. Safe to run again: every step checks first.
+    """
     created = 0
     for code, name, description, legal_duty in PARENTCONNECT_TOPICS:
         created += conn.execute(
@@ -512,6 +519,8 @@ def _seed_parentconnect(conn, org_id) -> int:
         ).rowcount
     registrar = conn.execute("SELECT id FROM app_user WHERE email = %s", ("alok.trivedi@mit.edu.in",)).fetchone()
     approved_by = registrar["id"] if registrar else None
+    officer = conn.execute("SELECT id FROM app_user WHERE email = %s", ("ritu.saxena@mit.edu.in",)).fetchone()
+    officer_id = officer["id"] if officer else None
     for code, name, topic, title, body in PARENTCONNECT_TEMPLATES:
         exists = conn.execute(
             "SELECT 1 FROM notice_template WHERE organization_id = %s AND code = %s LIMIT 1", (org_id, code)
@@ -529,11 +538,6 @@ def _seed_parentconnect(conn, org_id) -> int:
     guardian_user = conn.execute("SELECT id FROM app_user WHERE email = %s", ("sanjay.verma@mit.edu.in",)).fetchone()
     if student_user is None or guardian_user is None:
         return created
-    existing_student = conn.execute(
-        "SELECT id FROM student WHERE organization_id = %s AND email = %s", (org_id, "riya.verma@mit.edu.in")
-    ).fetchone()
-    if existing_student is not None:
-        return created
     programme = conn.execute("SELECT id FROM programme WHERE organization_id = %s AND code = 'BCA'", (org_id,)).fetchone()
     intake = conn.execute(
         "SELECT id FROM intake WHERE organization_id = %s AND programme_id = %s AND name = '2026-27 Odd Semester'",
@@ -548,52 +552,216 @@ def _seed_parentconnect(conn, org_id) -> int:
     ).fetchone()
     if programme is None or intake is None or section is None or fee_structure is None:
         return created
+
+    # 1. Enquiry.
+    enquiry = conn.execute(
+        "SELECT id FROM enquiry WHERE organization_id = %s AND enquiry_no = 'ENQ-2026-0001'", (org_id,)
+    ).fetchone()
+    if enquiry is None:
+        enquiry = conn.execute(
+            "INSERT INTO enquiry (organization_id, enquiry_no, full_name, mobile, email, date_of_birth, programme_id, "
+            "intake_id, source, notes, status) VALUES (%s, 'ENQ-2026-0001', 'Riya Verma', '9826012345', "
+            "'riya.verma@mit.edu.in', '2009-06-14', %s, %s, 'public_form', 'Case study enquiry', 'converted') RETURNING id",
+            (org_id, programme["id"], intake["id"]),
+        ).fetchone()
+        created += 1
+
+    # 2. Application, already taken through recommend, offer, accept and enrol.
     app_row = conn.execute(
-        "INSERT INTO application (organization_id, application_no, applicant_name, mobile, email, date_of_birth, "
-        "programme_id, intake_id, status, enrolled_at) "
-        "VALUES (%s, 'APP-2026-0187', 'Riya Verma', '9826012345', 'riya.verma@mit.edu.in', '2009-06-14', %s, %s, 'enrolled', now()) RETURNING id",
-        (org_id, programme["id"], intake["id"]),
+        "SELECT id, status FROM application WHERE organization_id = %s AND application_no = 'APP-2026-0187'", (org_id,)
     ).fetchone()
+    if app_row is None:
+        app_row = conn.execute(
+            "INSERT INTO application (organization_id, application_no, enquiry_id, applicant_name, mobile, email, "
+            "date_of_birth, programme_id, intake_id, guardian_name, guardian_mobile, guardian_email, status, "
+            "recommended_at, recommended_by, approved_at, approved_by, accepted_at, enrolled_at, created_by, updated_by) "
+            "VALUES (%s, 'APP-2026-0187', %s, 'Riya Verma', '9826012345', 'riya.verma@mit.edu.in', '2009-06-14', %s, %s, "
+            "'Sanjay Kumar Verma', '9826098765', 'sanjay.verma@mit.edu.in', 'enrolled', "
+            "now() - interval '20 days', %s, now() - interval '18 days', %s, now() - interval '10 days', now() - interval '9 days', "
+            "%s, %s) RETURNING id",
+            (org_id, enquiry["id"], programme["id"], intake["id"], officer_id, approved_by, officer_id, officer_id),
+        ).fetchone()
+        created += 1
+    else:
+        created += conn.execute(
+            "UPDATE application SET enquiry_id = COALESCE(enquiry_id, %s), "
+            "recommended_at = COALESCE(recommended_at, now() - interval '20 days'), "
+            "recommended_by = COALESCE(recommended_by, %s), approved_at = COALESCE(approved_at, now() - interval '18 days'), "
+            "approved_by = COALESCE(approved_by, %s), accepted_at = COALESCE(accepted_at, now() - interval '10 days') "
+            "WHERE id = %s AND (enquiry_id IS NULL OR recommended_at IS NULL OR approved_at IS NULL OR accepted_at IS NULL)",
+            (enquiry["id"], officer_id, approved_by, app_row["id"]),
+        ).rowcount
+    conn.execute(
+        "UPDATE enquiry SET status = 'converted', converted_application_id = %s WHERE id = %s "
+        "AND (status <> 'converted' OR converted_application_id IS NULL)",
+        (app_row["id"], enquiry["id"]),
+    )
+
+    # 3. Checklist: all four documents verified.
+    for kind, label in (
+        ("photo", "Passport photo"),
+        ("marksheet_10", "Class 10 marksheet"),
+        ("marksheet_12", "Class 12 marksheet"),
+        ("id_proof", "Identity proof"),
+    ):
+        created += conn.execute(
+            "INSERT INTO application_document (organization_id, application_id, kind, label, status, file_name, "
+            "mime_type, size_bytes, verified_at, verified_by, created_by, updated_by) "
+            "VALUES (%s, %s, %s, %s, 'verified', %s, 'application/pdf', 24576, now() - interval '19 days', %s, %s, %s) "
+            "ON CONFLICT (application_id, kind) DO NOTHING",
+            (org_id, app_row["id"], kind, label, f"{kind}.pdf", officer_id, officer_id, officer_id),
+        ).rowcount
+
+    # 4. Offer and seat hold.
+    offer = conn.execute("SELECT id FROM offer WHERE application_id = %s", (app_row["id"],)).fetchone()
+    if offer is None:
+        offer = conn.execute(
+            "INSERT INTO offer (organization_id, application_id, programme_id, intake_id, status, offered_by, offered_at, "
+            "expires_at, accepted_at) VALUES (%s, %s, %s, %s, 'accepted', %s, now() - interval '18 days', "
+            "now() - interval '11 days', now() - interval '10 days') RETURNING id",
+            (org_id, app_row["id"], programme["id"], intake["id"], approved_by),
+        ).fetchone()
+        created += 1
+    hold = conn.execute("SELECT id FROM seat_hold WHERE application_id = %s", (app_row["id"],)).fetchone()
+    if hold is None:
+        conn.execute(
+            "INSERT INTO seat_hold (organization_id, application_id, intake_id, offer_id, status, expires_at, released_at, "
+            "release_reason) VALUES (%s, %s, %s, %s, 'converted', now() - interval '11 days', now() - interval '10 days', "
+            "'Offer accepted; the seat became the student record')",
+            (org_id, app_row["id"], intake["id"], offer["id"]),
+        )
+        created += 1
+
+    # 5. Student record in Section A.
     student = conn.execute(
-        "INSERT INTO student (organization_id, student_no, user_id, application_id, full_name, date_of_birth, email, mobile, "
-        "guardian_name, guardian_mobile, guardian_email, programme_id, intake_id, section_id) "
-        "VALUES (%s, 'STU-2026-0001', %s, %s, 'Riya Verma', '2009-06-14', 'riya.verma@mit.edu.in', '9826012345', "
-        "'Sanjay Kumar Verma', '9826098765', 'sanjay.verma@mit.edu.in', %s, %s, %s) RETURNING id",
-        (org_id, student_user["id"], app_row["id"], programme["id"], intake["id"], section["id"]),
+        "SELECT id, section_id, user_id FROM student WHERE organization_id = %s AND application_id = %s",
+        (org_id, app_row["id"]),
     ).fetchone()
-    plan = conn.execute(
-        "INSERT INTO fee_plan (organization_id, application_id, student_id, fee_structure_id, name, currency, total_paise, fee_heads, scholarship_paise) "
-        "VALUES (%s, %s, %s, %s, %s, 'INR', %s, %s::jsonb, %s) RETURNING id",
-        (
-            org_id, app_row["id"], student["id"], fee_structure["id"], fee_structure["name"],
-            fee_structure["total_paise"], json.dumps(fee_structure["fee_heads"] or []), 480000,
-        ),
-    ).fetchone()
+    if student is None:
+        student = conn.execute(
+            "INSERT INTO student (organization_id, student_no, user_id, application_id, full_name, date_of_birth, email, "
+            "mobile, guardian_name, guardian_mobile, guardian_email, programme_id, intake_id, section_id) "
+            "VALUES (%s, 'STU-2026-0001', %s, %s, 'Riya Verma', '2009-06-14', 'riya.verma@mit.edu.in', '9826012345', "
+            "'Sanjay Kumar Verma', '9826098765', 'sanjay.verma@mit.edu.in', %s, %s, %s) RETURNING id, section_id, user_id",
+            (org_id, student_user["id"], app_row["id"], programme["id"], intake["id"], section["id"]),
+        ).fetchone()
+        created += 1
+    else:
+        created += conn.execute(
+            "UPDATE student SET section_id = COALESCE(section_id, %s), user_id = COALESCE(user_id, %s) "
+            "WHERE id = %s AND (section_id IS NULL OR user_id IS NULL)",
+            (section["id"], student_user["id"], student["id"]),
+        ).rowcount
+
+    # 6. Fee plan ₹57,200 = 28,600 + 14,300 + 14,300.
+    plan = conn.execute("SELECT id FROM fee_plan WHERE application_id = %s", (app_row["id"],)).fetchone()
+    if plan is None:
+        plan = conn.execute(
+            "INSERT INTO fee_plan (organization_id, application_id, student_id, fee_structure_id, name, currency, total_paise, "
+            "fee_heads, scholarship_paise) VALUES (%s, %s, %s, %s, %s, 'INR', %s, %s::jsonb, %s) RETURNING id",
+            (
+                org_id, app_row["id"], student["id"], fee_structure["id"], fee_structure["name"],
+                fee_structure["total_paise"], json.dumps(fee_structure["fee_heads"] or []), 480000,
+            ),
+        ).fetchone()
+        created += 1
+    existing_sequences = {
+        int(r["sequence"])
+        for r in conn.execute("SELECT sequence FROM fee_plan_instalment WHERE fee_plan_id = %s", (plan["id"],)).fetchall()
+    }
     for item in fee_structure["instalments"] or []:
+        if int(item["sequence"]) in existing_sequences:
+            continue
         conn.execute(
             "INSERT INTO fee_plan_instalment (organization_id, fee_plan_id, sequence, label, amount_paise, due_on) "
             "VALUES (%s, %s, %s, %s, %s, %s)",
             (org_id, plan["id"], item["sequence"], item["label"], item["amount_paise"],
              date.today() + __import__("datetime").timedelta(days=int(item.get("due_after_days", 0)) + 14)),
         )
+        created += 1
+    instalments = conn.execute(
+        "SELECT * FROM fee_plan_instalment WHERE fee_plan_id = %s ORDER BY sequence", (plan["id"],)
+    ).fetchall()
+    first = instalments[0] if instalments else None
+
+    # 7. First instalment paid: payment, receipt and allocation.
+    bank_account = conn.execute(
+        "SELECT id FROM bank_account WHERE organization_id = %s ORDER BY created_at LIMIT 1", (org_id,)
+    ).fetchone()
+    payment = conn.execute(
+        "SELECT id FROM payment WHERE organization_id = %s AND bank_reference = 'CASE-STUDY-001'", (org_id,)
+    ).fetchone()
+    if payment is None and first is not None and bank_account is not None:
+        payment = conn.execute(
+            "INSERT INTO payment (organization_id, bank_account_id, value_date, direction, amount_paise, bank_reference, "
+            "narration, status, match_formula, match_score) "
+            "VALUES (%s, %s, %s, 'credit', %s, 'CASE-STUDY-001', 'UPI fee payment for Riya Verma (STU-2026-0001)', "
+            "'matched', 'match-1.2', 100) RETURNING id",
+            (org_id, bank_account["id"], date.today(), int(first["amount_paise"])),
+        ).fetchone()
+        created += 1
+    if payment is not None and first is not None:
+        receipt = conn.execute("SELECT id FROM receipt WHERE payment_id = %s", (payment["id"],)).fetchone()
+        if receipt is None:
+            year = date.today().year
+            count = conn.execute(
+                "SELECT count(*) AS n FROM receipt WHERE organization_id = %s AND receipt_no LIKE %s",
+                (org_id, f"RCT-{year}-%"),
+            ).fetchone()["n"]
+            receipt = conn.execute(
+                "INSERT INTO receipt (organization_id, receipt_no, payment_id, student_id, amount_paise, issued_on, note) "
+                "VALUES (%s, %s, %s, %s, %s, %s, 'First instalment (case study seed)') RETURNING id",
+                (org_id, f"RCT-{year}-{count + 1:04d}", payment["id"], student["id"], int(first["amount_paise"]), date.today()),
+            ).fetchone()
+            created += 1
+        allocation = conn.execute(
+            "SELECT id FROM payment_allocation WHERE payment_id = %s AND instalment_id = %s AND status = 'active'",
+            (payment["id"], first["id"]),
+        ).fetchone()
+        if allocation is None:
+            conn.execute(
+                "INSERT INTO payment_allocation (organization_id, payment_id, instalment_id, student_id, receipt_id, kind, "
+                "amount_paise, formula_version) VALUES (%s, %s, %s, %s, %s, 'instalment', %s, 'match-1.2')",
+                (org_id, payment["id"], first["id"], student["id"], receipt["id"], int(first["amount_paise"])),
+            )
+            created += 1
+        prepared = conn.execute(
+            "UPDATE fee_plan_instalment SET paid_paise = %s, paid_at = now(), payment_reference = 'CASE-STUDY-001', "
+            "status = 'paid', version = version + 1 WHERE id = %s AND paid_paise = 0",
+            (int(first["amount_paise"]), first["id"]),
+        ).rowcount
+        created += prepared
+
+    # 8. Guardian, verified link and consent history rows.
     guardian = conn.execute(
         "INSERT INTO guardian (organization_id, full_name, mobile, email, user_id) "
         "VALUES (%s, 'Sanjay Kumar Verma', '9826098765', 'sanjay.verma@mit.edu.in', %s) "
-        "ON CONFLICT (organization_id, mobile) DO UPDATE SET full_name = EXCLUDED.full_name RETURNING id",
+        "ON CONFLICT (organization_id, mobile) DO UPDATE SET full_name = EXCLUDED.full_name, "
+        "user_id = COALESCE(guardian.user_id, EXCLUDED.user_id) RETURNING id",
         (org_id, guardian_user["id"]),
     ).fetchone()
     link = conn.execute(
-        "INSERT INTO guardian_link (organization_id, student_id, guardian_id, status, verified_at, verified_by) "
-        "VALUES (%s, %s, %s, 'verified', now(), %s) RETURNING id",
-        (org_id, student["id"], guardian["id"], approved_by),
+        "SELECT id FROM guardian_link WHERE student_id = %s AND guardian_id = %s", (student["id"], guardian["id"])
     ).fetchone()
+    if link is None:
+        link = conn.execute(
+            "INSERT INTO guardian_link (organization_id, student_id, guardian_id, status, verified_at, verified_by) "
+            "VALUES (%s, %s, %s, 'verified', now(), %s) RETURNING id",
+            (org_id, student["id"], guardian["id"], approved_by),
+        ).fetchone()
+        created += 1
     for topic, granted in (("fees", True), ("timetable", True), ("attendance", False), ("general", False)):
+        exists = conn.execute(
+            "SELECT 1 FROM guardian_consent WHERE link_id = %s AND topic = %s LIMIT 1", (link["id"], topic)
+        ).fetchone()
+        if exists is not None:
+            continue
         conn.execute(
             "INSERT INTO guardian_consent (organization_id, link_id, topic, granted, note) "
             "VALUES (%s, %s, %s, %s, 'Seeded for the demo')",
             (org_id, link["id"], topic, granted),
         )
-    created += 4
+        created += 1
     return created
 
 
@@ -623,13 +791,13 @@ def run() -> None:
         masters_created = _seed_masters(conn, org["id"])
         faculty_created = _seed_faculty(conn, org["id"])
         timetable_created = _seed_timetable(conn, org["id"])
-        parentconnect_created = _seed_parentconnect(conn, org["id"])
+        case_study_created = _seed_case_study(conn, org["id"])
     print(f"organization ready: {ORG['name']}")
     print(f"users created: {created}")
     print(f"master rows created: {masters_created}")
     print(f"faculty rows created: {faculty_created}")
     print(f"timetable rows created: {timetable_created}")
-    print(f"parentconnect rows created: {parentconnect_created}")
+    print(f"case study rows created: {case_study_created}")
     if created:
         print(f"demo password for all users: {DEFAULT_PASSWORD}")
 

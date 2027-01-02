@@ -14,11 +14,14 @@ from .db import check_db
 from .errors import register_error_handlers
 from .faculty import router as faculty_router
 from .finance import router as finance_router
+from .jobs import router as jobs_router
 from .masters import router as masters_router
 from .middleware import add_request_id
+from .outbox import outbox_loop
+from .overview import router as overview_router
 from .parentconnect import router as parentconnect_router
 from .public import router as public_router
-from .timetable import jobs_router as timetable_jobs_router, router as timetable_router
+from .timetable import router as timetable_router
 from .users import router as users_router
 from .workers import offer_expiry_loop
 
@@ -27,12 +30,16 @@ logger = logging.getLogger("campus")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Run the offer expiry worker (every 5 minutes) inside the API process."""
-    task = asyncio.create_task(offer_expiry_loop()) if settings.worker_enabled else None
+    """Run the offer expiry worker and the outbox worker inside the API process."""
+    tasks = (
+        [asyncio.create_task(offer_expiry_loop()), asyncio.create_task(outbox_loop())]
+        if settings.worker_enabled
+        else []
+    )
     try:
         yield
     finally:
-        if task is not None:
+        for task in tasks:
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
@@ -60,8 +67,9 @@ app.include_router(public_router, prefix="/api/v1")
 app.include_router(finance_router, prefix="/api/v1")
 app.include_router(faculty_router, prefix="/api/v1")
 app.include_router(timetable_router, prefix="/api/v1")
-app.include_router(timetable_jobs_router, prefix="/api/v1")
+app.include_router(jobs_router, prefix="/api/v1")
 app.include_router(parentconnect_router, prefix="/api/v1")
+app.include_router(overview_router, prefix="/api/v1")
 
 
 @app.get("/")

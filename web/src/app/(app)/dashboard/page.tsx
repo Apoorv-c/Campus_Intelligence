@@ -8,6 +8,18 @@ import { roleName } from "../../../lib/roles";
 
 const CARDS = [
   {
+    href: "/overview",
+    title: "Registrar overview",
+    text: "Pipeline counts by stage, the Stuck list with age and owner, pending approvals and a direct approve button for simple items.",
+    permission: "reports.read",
+  },
+  {
+    href: "/reports",
+    title: "Reports",
+    text: "Admissions funnel and fee collection, overall and by programme, with CSV export.",
+    permission: "reports.read",
+  },
+  {
     href: "/admissions",
     title: "Admissions Desk",
     text: "Enquiry to enrolled: checklist, document check, eligibility, recommend, registrar offer with seat hold, fee plan and free seats.",

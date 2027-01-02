@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     match_date_window_days: int = 7
     statement_max_bytes: int = 2 * 1024 * 1024
 
+    # Registrar overview, reports and outbox worker (PRD 7, 9.1, 10, 14).
+    outbox_interval_seconds: int = 30
+    outbox_max_attempts: int = 5
+    stuck_after_days: int = 2
+
 
 settings = Settings()
 
