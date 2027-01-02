@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 
 from .config import settings
-from .db import app_connection, write_audit
+from .db import app_connection, audit_denied, write_audit
 from .errors import AppError
 from .permissions import has_permission, matrix, permissions_for
 from .security import dummy_verify, hash_password, hash_token, new_session_token, verify_password
@@ -217,8 +217,9 @@ def get_current_user(request: Request) -> CurrentUser:
 def require_permission(permission: str) -> Callable[..., CurrentUser]:
     """Dependency: the signed-in user must have this permission (else 403)."""
 
-    def dependency(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+    def dependency(request: Request, user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
         if not has_permission(user.role_code, permission):
+            audit_denied(user, request, permission)
             raise AppError(403, "FORBIDDEN", "Your role cannot do this action.")
         return user
 

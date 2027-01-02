@@ -42,7 +42,7 @@ from . import storage
 from .ai import gateway
 from .auth import CurrentUser, require_permission
 from .config import settings
-from .db import app_connection, write_audit
+from .db import app_connection, audit_denied, write_audit
 from .errors import AppError
 from .paging import decode_cursor, encode_cursor, page_params
 from .permissions import has_permission
@@ -2119,6 +2119,7 @@ async def upload_document_file(
     user: CurrentUser = Depends(require_permission("document.read")),
 ) -> dict:
     if not has_permission(user.role_code, "admissions.write"):
+        audit_denied(user, request, "admissions.write")
         raise AppError(403, "FORBIDDEN", "Your role cannot upload documents.")
     app_uuid = _uuid_path(application_id, "Application")
     doc_uuid = _uuid_path(document_id, "Document")

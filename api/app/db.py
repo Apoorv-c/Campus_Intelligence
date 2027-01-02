@@ -1,4 +1,5 @@
 import json
+import logging
 from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
@@ -7,6 +8,8 @@ import psycopg
 from psycopg.rows import dict_row
 
 from .config import settings
+
+logger = logging.getLogger("campus")
 
 
 @contextmanager
@@ -66,6 +69,29 @@ def write_audit(
             ip,
         ),
     )
+
+
+def audit_denied(user, request, permission: str) -> None:
+    """Write one audit row when a role is refused an action (PRD T-13: views are logged)."""
+    try:
+        with connection() as conn:
+            write_audit(
+                conn,
+                organization_id=user.organization_id,
+                actor_user_id=user.user_id,
+                actor_role=user.role_code,
+                action="access.denied",
+                entity_type="endpoint",
+                summary=(
+                    f"Refused {request.method} {request.url.path} for role "
+                    f"{user.role_code} (needs {permission})"
+                ),
+                data={"permission": permission, "method": request.method, "path": request.url.path},
+                request_id=getattr(request.state, "request_id", None),
+                ip=request.client.host if request.client else None,
+            )
+    except Exception:  # noqa: BLE001 - an audit failure must not hide the 403 answer
+        logger.exception("Could not write access.denied audit row")
 
 
 def check_db() -> tuple[bool, dict]:

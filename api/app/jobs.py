@@ -9,10 +9,10 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from .auth import CurrentUser, get_current_user
-from .db import app_connection
+from .db import app_connection, audit_denied
 from .errors import AppError
 from .permissions import has_permission
 
@@ -29,8 +29,9 @@ JOB_READ_PERMS = (
 )
 
 
-def require_job_read(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+def require_job_read(request: Request, user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
     if not any(has_permission(user.role_code, p) for p in JOB_READ_PERMS):
+        audit_denied(user, request, " or ".join(JOB_READ_PERMS))
         raise AppError(403, "FORBIDDEN", "Your role cannot do this action.")
     return user
 

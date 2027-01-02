@@ -36,7 +36,7 @@ from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import Response
 
 from .auth import CurrentUser, get_current_user, require_permission
-from .db import app_connection, connection, write_audit
+from .db import app_connection, audit_denied, connection, write_audit
 from .errors import AppError
 from .mail import MailDown, send_email
 from .parentconnect_engine import (
@@ -74,8 +74,9 @@ OFFICE_KEYWORDS = (
 
 
 def require_any(*permissions: str):
-    def dependency(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+    def dependency(request: Request, user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
         if not any(has_permission(user.role_code, p) for p in permissions):
+            audit_denied(user, request, " or ".join(permissions))
             raise AppError(403, "FORBIDDEN", "Your role cannot do this action.")
         return user
 

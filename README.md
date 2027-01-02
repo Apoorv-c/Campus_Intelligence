@@ -193,7 +193,7 @@ All demo users use the password `Campus@123`. The organization is Malwa Institut
 | GET | `/api/v1/parentconnect/portal/conversations`, `/{id}` | guardian | Own replies and answers (another guardian's id is 404) |
 | GET | `/api/v1/parentconnect/portal/receipts/{id}/pdf` | guardian | Open a fee receipt PDF for a linked student only |
 
-Errors always have the shape `{"error": {"code", "message", "fields", "request_id"}}`. The same request id is in the `X-Request-Id` header.
+Errors always have the shape `{"error": {"code", "message", "fields", "request_id"}}`. The same request id is in the `X-Request-Id` header. A refused permission call (403) writes an `access.denied` row to the audit log.
 
 ## Screens (web)
 
@@ -287,6 +287,8 @@ web/            Next.js app
   src/app/(app)/overview   registrar overview CI-S1
   src/app/(app)/reports    admissions funnel and fee collection reports
 docs/decisions/ Decision notes (PRD Section 19)
+docs/testing.md  P0 test map (T-01 to T-21), unit, security and end-to-end tests
+docs/known-limitations.md  What this P0 demo build does not do yet
 CHECKPOINTS.md  Build plan and day estimate
 ```
 
@@ -407,6 +409,14 @@ The demo and the tests run with it.
 If the provider fails or the answer fails the schema check, the API returns 503 and the screen tells the officer
 to type the values by hand.
 
+## Tests
+
+```bash
+cd api && .venv/Scripts/python -m pytest -q
+```
+
+The suite needs the Docker database and no network. It covers every P0 test in PRD Section 17 (T-01 to T-13, T-16, T-18, T-20, T-21), unit rules (seats, fee plans, match points, overlap, timetable checks, load), concurrent offers, events and reversals, a role-x-office security test, and Riya Verma from enquiry to published timetable. See `docs/testing.md` for the test map. Known gaps are in `docs/known-limitations.md`.
+
 ## Status
 
 - [x] Checkpoint 0 — Project setup
@@ -419,6 +429,6 @@ to type the values by hand.
 - [x] Checkpoint 7 — TimeTable AI
 - [x] Checkpoint 8 — ParentConnect
 - [x] Checkpoint 9 — Overview, reports, workers
-- [ ] Checkpoint 10 — Testing and hardening
+- [x] Checkpoint 10 — Testing and hardening
 
 See `CHECKPOINTS.md` for the full plan.
